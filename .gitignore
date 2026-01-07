@@ -1,0 +1,18 @@
+# Python virtual environment
+backend/venv/
+backend/.env
+AD-generator/.env
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+
+# Node dependencies
+node_modules/
+
+# Environment variables
+.env
+k8s/secrets.yaml
+.vercel
+*.log
