@@ -1,0 +1,558 @@
+# ==============================================================================
+# Docker Compose — Full Production Stack for CREO Retail
+# ==============================================================================
+#
+# PURPOSE:
+#   Defines and orchestrates ALL services needed to run CREO Retail in a
+#   production-like environment. This is the Docker equivalent of the
+#   Kubernetes manifests in devops/k8s/base/.
+#
+# HOW IT CONNECTS:
+#   ┌────────────────────────────────────────────────────────────────────┐
+#   │                    Docker Compose Network                          │
+#   │                   (retail-network: 172.20.0.0/16)                  │
+#   │                                                                    │
+#   │  ┌──────────┐   ┌──────────┐   ┌───────┐   ┌───────┐             │
+#   │  │ Traefik  │──►│ Frontend │──►│Backend│──►│ Mongo │             │
+#   │  │ :80/:443 │   │ :3000    │   │ :8000 │   │:27017 │             │
+#   │  └──────────┘   └──────────┘   └───┬───┘   └───────┘             │
+#   │                                    │                               │
+#   │                              ┌─────▼─────┐                        │
+#   │                              │   Redis   │                        │
+#   │                              │   :6379   │                        │
+#   │                              └───────────┘                        │
+#   │                                                                    │
+#   │  ┌────────────┐   ┌─────────┐                                     │
+#   │  │ Prometheus │──►│ Grafana │                                     │
+#   │  │   :9090    │   │  :3001  │                                     │
+#   │  └────────────┘   └─────────┘                                     │
+#   └────────────────────────────────────────────────────────────────────┘
+#
+# USAGE:
+#   # Start all services:
+#   docker-compose -f devops/docker/docker-compose.yml up --build
+#
+#   # Start specific services:
+#   docker-compose -f devops/docker/docker-compose.yml up backend mongo redis
+#
+#   # Stop all services:
+#   docker-compose -f devops/docker/docker-compose.yml down
+#
+#   # Stop and remove volumes (full reset):
+#   docker-compose -f devops/docker/docker-compose.yml down -v
+#
+# DIFFERENCE FROM ROOT docker-compose.yml:
+#   The root docker-compose.yml is a MINIMAL dev setup (backend, frontend, mongo).
+#   This file is the FULL production stack with Redis, Prometheus, Grafana,
+#   Traefik, resource limits, health checks, and security features.
+# ==============================================================================
+
+version: '3.8'
+
+# ── Shared Variables ──
+# YAML anchor (&common-variables) allows reusing these values across services.
+# These are used for image naming in CI/CD (docker-build.yml).
+x-common-variables: &common-variables
+  PROJECT_NAME: creo-retail
+  REGISTRY: ghcr.io
+  BACKEND_IMAGE: ${REGISTRY:-ghcr.io}/${GITHUB_REPOSITORY:-madhesh60}/creo-backend
+  FRONTEND_IMAGE: ${REGISTRY:-ghcr.io}/${GITHUB_REPOSITORY:-madhesh60}/creo-frontend
+
+services:
+  # ===========================================
+  # Backend API Service (FastAPI + Uvicorn)
+  # ===========================================
+  # The core API server. Handles image generation, compliance checks,
+  # authentication, and serves as the bridge between frontend and data stores.
+  #
+  # CONNECTS TO:
+  #   - Dockerfile.backend (build image)
+  #   - MongoDB (data storage)
+  #   - Redis (caching, sessions, rate limiting)
+  #   - Frontend (receives API requests via nginx proxy)
+  #   - Prometheus (exposes /metrics endpoint for monitoring)
+  backend:
+    build:
+      context: .    # Build context is project root (for multi-directory COPY)
+      dockerfile: devops/docker/Dockerfile.backend  # Multi-stage production Dockerfile
+    image: ${BACKEND_IMAGE:-creo-backend}:${IMAGE_TAG:-latest}
+    container_name: creo-backend
+    restart: unless-stopped  # Auto-restart on crash, but not on manual stop
+
+    # ── Port Mapping ──
+    # Host:Container – the backend listens on port 8000 (Uvicorn default).
+    # MATCHES: Dockerfile.backend EXPOSE 8000, K8s service port 8000
+    ports:
+      - "8000:8000"
+
+    # ── Environment Variables ──
+    # These configure the FastAPI application at runtime.
+    # CONNECTS TO:
+    #   - backend/database.py reads MONGODB_URL (NOTE: backend uses MONGO_URL, see mismatch)
+    #   - devops/redis/celery_config.py reads REDIS_URL
+    #   - K8s equivalent: devops/k8s/base/01-configmaps.yaml + 02-secrets.yaml
+    environment:
+      - ENVIRONMENT=production
+      - MONGODB_URL=mongodb://mongo:27017/retail_db  # "mongo" = docker-compose service name
+      - REDIS_URL=redis://redis:6379/0               # "redis" = docker-compose service name
+      - LOG_LEVEL=info
+      - WORKERS=4                                     # Matches Uvicorn --workers in Dockerfile
+      - WORKER_CLASS=uvicorn.workers.UvicornWorker
+
+    # ── External Environment File ──
+    # Contains secrets like API keys (HUGGINGFACE_API_TOKEN, etc.)
+    # CONNECTS TO: .env.example (template for required variables)
+    env_file:
+      - .env.production
+
+    # ── Persistent Volumes ──
+    # backend-data: Stores uploaded product images and generated creatives
+    # backend-logs: Application log files for debugging
+    volumes:
+      - backend-data:/app/uploads
+      - backend-logs:/app/logs
+
+    # ── Service Dependencies ──
+    # Backend waits for Mongo and Redis to be HEALTHY (not just started).
+    # This prevents startup errors from connection failures.
+    # CONNECTS TO: mongo.healthcheck and redis.healthcheck below
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    # ── Health Check ──
+    # Docker pings /health every 30s to detect if the backend is responsive.
+    # MATCHES: Dockerfile.backend HEALTHCHECK, K8s livenessProbe
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s  # Grace period for app startup (pip, model loading)
+
+    # ── Resource Limits ──
+    # Prevents the backend from consuming all host resources.
+    # MATCHES: K8s resource limits in 04-backend-deployment.yaml
+    #   (K8s uses 512Mi-1Gi; Docker allows 512M-2G for more headroom)
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+    networks:
+      - retail-network
+
+    # ── Log Rotation ──
+    # Prevents log files from filling up disk space.
+    # max-size: Rotate when log file reaches 10MB
+    # max-file: Keep only 3 rotated files (30MB total max)
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ===========================================
+  # Frontend Application (Nginx + React SPA)
+  # ===========================================
+  # Serves the built React application via Nginx and proxies /api
+  # requests to the backend.
+  #
+  # CONNECTS TO:
+  #   - Dockerfile.frontend (3-stage build: deps → build → nginx)
+  #   - nginx.frontend.conf (reverse proxy and SPA routing)
+  #   - Backend (via nginx /api proxy)
+  frontend:
+    build:
+      context: .
+      dockerfile: devops/docker/Dockerfile.frontend
+      args:
+        # VITE_API_URL is baked into the frontend build at compile time.
+        # In Docker, the frontend talks to backend via nginx proxy (/api),
+        # so this URL is the nginx host, not the backend directly.
+        # CONNECTS TO: Dockerfile.frontend ARG VITE_API_URL
+        - VITE_API_URL=${API_URL:-http://localhost:8000}
+    image: ${FRONTEND_IMAGE:-creo-frontend}:${IMAGE_TAG:-latest}
+    container_name: creo-frontend
+    restart: unless-stopped
+
+    # Port 3000 matches nginx.frontend.conf "listen 3000;"
+    ports:
+      - "3000:3000"
+
+    environment:
+      - NODE_ENV=production
+
+    # Frontend depends on backend being up first.
+    # NOTE: No health check condition here – frontend can start even if
+    # backend is still loading (nginx will return 502 for /api calls until
+    # backend is ready, which is acceptable UX).
+    depends_on:
+      - backend
+
+    # MATCHES: Dockerfile.frontend HEALTHCHECK
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+
+    networks:
+      - retail-network
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ===========================================
+  # MongoDB Database
+  # ===========================================
+  # Primary data store for CREO. Stores:
+  #   - User accounts and authentication data
+  #   - Generated image metadata and cloud image URLs
+  #   - Creative specifications and batch history
+  #
+  # CONNECTS TO:
+  #   - backend/database.py → AsyncIOMotorClient connects here
+  #   - K8s equivalent: devops/k8s/base/09-mongo-deployment.yaml
+  #   - Backend env MONGODB_URL uses "mongo" as hostname
+  mongo:
+    image: mongo:6.0  # Matches CI pipeline service (ci-pipeline.yml)
+    container_name: creo-mongo
+    restart: unless-stopped
+
+    ports:
+      - "27017:27017"  # Standard MongoDB port
+
+    # ── MongoDB Initialization ──
+    # MONGO_INITDB_DATABASE: Database created on first start
+    # MONGO_INITDB_ROOT_USERNAME/PASSWORD: Root user credentials
+    # Password is read from Docker secrets for security (not plain text env vars)
+    environment:
+      - MONGO_INITDB_DATABASE=retail_db
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_USER:-admin}
+      - MONGO_INITDB_ROOT_PASSWORD_FILE=/run/secrets/mongo_password
+
+    # Docker secrets: password is mounted from a file, not stored in env vars.
+    # CONNECTS TO: secrets section at bottom of this file
+    secrets:
+      - mongo_password
+
+    # ── Persistent Storage ──
+    # mongo-data:   Database files (survive container restarts)
+    # mongo-config: MongoDB configuration
+    # mongo-init.js: Custom initialization script (collection creation, indexes)
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+
+    # ── Storage Engine Tuning ──
+    # WiredTiger cache: 1GB for MongoDB's internal cache
+    # zstd compression: Better compression ratio than snappy (saves disk space)
+    command: ["-- WiredTiger cache sizeGB=1", "--wiredTigerCollectionBlockCompressor=zstd"]
+
+    # Health check using mongosh (modern MongoDB shell)
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+
+    networks:
+      - retail-network
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ===========================================
+  # Redis Cache & Message Queue
+  # ===========================================
+  # Multi-purpose in-memory data store serving as:
+  #   1. Cache layer (image results, compliance results, templates)
+  #   2. Session store (shared across backend instances)
+  #   3. Rate limiter (sliding window counters)
+  #   4. Celery message broker (async task queue)
+  #
+  # CONFIG ALIGNMENT:
+  #   The command args below OVERRIDE devops/redis/redis.conf.
+  #   They are intentionally duplicated here for visibility and because
+  #   Docker Compose is the primary deployment method for development.
+  #
+  # CONNECTS TO:
+  #   - devops/redis/redis.conf (reference configuration)
+  #   - devops/redis/redis_cache_manager.py (Python client)
+  #   - devops/redis/celery_config.py (Celery broker)
+  #   - devops/redis/redis_init.py (bootstrap data)
+  #   - K8s: devops/k8s/base/08-redis-deployment.yaml (same settings)
+  redis:
+    image: redis:7-alpine  # Alpine = ~5MB base image. Matches CI pipeline and K8s.
+    container_name: creo-redis
+    restart: unless-stopped
+
+    ports:
+      - "6379:6379"  # Standard Redis port
+
+    # ── Redis Server Configuration (inline) ──
+    # These settings match devops/redis/redis.conf for consistency.
+    # See redis.conf comments for detailed explanations of each setting.
+    command: >
+      redis-server
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --save 60 1
+      --save 300 10
+      --save 3600 100
+      --appendonly yes
+      --appendfsync everysec
+      --slowlog-log-slower-than 10000
+      --slowlog-max-len 128
+
+    # redis-data: Persistence files (RDB snapshots + AOF log)
+    # redis-conf: Configuration file mount
+    volumes:
+      - redis-data:/data
+      - redis-conf:/usr/local/etc/redis/redis.conf
+
+    # Simple ping health check
+    # CONNECTS TO: K8s livenessProbe/readinessProbe in 08-redis-deployment.yaml
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 1G  # Container limit is 1G; Redis maxmemory is 512mb
+                       # The extra 512MB is for Redis overhead (AOF rewrite, fork for RDB)
+
+    networks:
+      - retail-network
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ===========================================
+  # Prometheus Monitoring
+  # ===========================================
+  # Time-series database that scrapes metrics from all services.
+  # Stores metrics for up to 15 days / 10GB (whichever comes first).
+  #
+  # CONNECTS TO:
+  #   - devops/k8s/monitoring/prometheus.yml (scrape configuration)
+  #   - devops/k8s/monitoring/alerts.yml (alert rules)
+  #   - Grafana (datasource for dashboards)
+  #   - Backend /metrics endpoint (FastAPI metrics)
+  #   - Redis exporter (:9121)
+  #   - MongoDB exporter (:9216)
+  prometheus:
+    image: prom/prometheus:v2.45.0
+    container_name: creo-prometheus
+    restart: unless-stopped
+
+    ports:
+      - "9090:9090"  # Prometheus UI: http://localhost:9090
+
+    # Mount Prometheus configuration and alert rules as read-only.
+    # CONNECTS TO: devops/k8s/monitoring/ directory
+    volumes:
+      - ./devops/k8s/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./devops/k8s/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus  # Persistent metrics storage
+
+    # ── Prometheus Server Flags ──
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'     # Keep metrics for 15 days
+      - '--storage.tsdb.retention.size=10GB'    # Max storage size
+      - '--web.enable-lifecycle'                # Enable /-/reload endpoint for hot config reload
+      - '--web.enable-admin-api'                # Enable admin API for snapshots/compaction
+      - '--query.max-concurrency=20'            # Max parallel queries
+
+    networks:
+      - retail-network
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ===========================================
+  # Grafana Dashboards
+  # ===========================================
+  # Visualization layer for Prometheus metrics.
+  # Provides dashboards for backend performance, Redis health,
+  # MongoDB queries, and Celery task processing.
+  #
+  # CONNECTS TO:
+  #   - Prometheus (primary data source)
+  #   - devops/k8s/monitoring/grafana/provisioning (dashboard definitions)
+  grafana:
+    image: grafana/grafana:10.0.0
+    container_name: creo-grafana
+    restart: unless-stopped
+
+    # Maps to 3001 to avoid conflict with frontend on 3000.
+    # Access: http://localhost:3001
+    ports:
+      - "3001:3000"  # Grafana listens on 3000 internally, mapped to 3001 externally
+
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD_FILE=/run/secrets/grafana_password  # Secure password
+      - GF_USERS_ALLOW_SIGN_UP=false  # Disable self-registration
+      - GF_SERVER_ROOT_URL=${GRAFANA_URL:-http://localhost:3001}
+      - GF_FEATURE_TOGGLES_ENABLE=publicDashboards  # Allow public dashboard sharing
+
+    secrets:
+      - grafana_password
+
+    # Auto-provisioned dashboards and data sources
+    volumes:
+      - grafana-data:/var/lib/grafana  # Persistent dashboard/plugin storage
+      - ./devops/k8s/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+
+    # Grafana needs Prometheus running first to configure as data source
+    depends_on:
+      - prometheus
+
+    networks:
+      - retail-network
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ===========================================
+  # Traefik Reverse Proxy
+  # ===========================================
+  # Entry point for all external traffic. Handles:
+  #   - SSL/TLS termination
+  #   - Load balancing
+  #   - Automatic Let's Encrypt certificate management
+  #   - Request routing to frontend/backend
+  #
+  # CONNECTS TO:
+  #   - Frontend (routes / traffic)
+  #   - Backend (routes /api traffic)
+  #   - devops/traefik/traefik.yml (static configuration)
+  #   - devops/traefik/dynamic-conf.yml (routing rules)
+  #
+  # NOTE: The K8s equivalent uses an Ingress controller (nginx-ingress)
+  #   instead of Traefik. See devops/k8s/base/10-ingress.yaml.
+  traefik:
+    image: traefik:v2.10
+    container_name: creo-traefik
+    restart: unless-stopped
+
+    ports:
+      - "80:80"     # HTTP traffic
+      - "443:443"   # HTTPS traffic (TLS termination)
+      - "8080:8080" # Traefik dashboard: http://localhost:8080/dashboard/
+
+    environment:
+      - TZ=UTC
+
+    # Docker socket is mounted READ-ONLY so Traefik can discover
+    # other containers and their labels for automatic routing.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./devops/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./devops/traefik/dynamic-conf.yml:/etc/traefik/dynamic-conf.yml:ro
+      - traefik-certificates:/etc/traefik/certificates  # Persisted TLS certs
+
+    networks:
+      - retail-network
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# ==============================================================================
+# Network Configuration
+# ==============================================================================
+# All services communicate over a dedicated bridge network.
+# The custom subnet (172.20.0.0/16) avoids IP conflicts with the host network.
+# Service names (backend, frontend, mongo, redis) are used as hostnames
+# within this network – this is how docker-compose DNS works.
+networks:
+  retail-network:
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.20.0.0/16
+
+# ==============================================================================
+# Persistent Volumes
+# ==============================================================================
+# Docker named volumes persist data across container restarts and rebuilds.
+# Use "docker-compose down -v" to delete all volumes (WARNING: data loss).
+volumes:
+  mongo-data:             # MongoDB database files
+  mongo-config:           # MongoDB config files
+  redis-data:             # Redis RDB snapshots and AOF log
+  redis-conf:             # Redis configuration file
+  backend-data:           # Uploaded images and generated creatives
+  backend-logs:           # Application log files
+  prometheus-data:        # Prometheus time-series metrics
+  grafana-data:           # Grafana dashboards and plugin data
+  traefik-certificates:   # Let's Encrypt TLS certificates
+
+# ==============================================================================
+# Docker Secrets
+# ==============================================================================
+# Secrets are stored as files on the host and mounted into containers at
+# /run/secrets/<secret_name>. This is more secure than environment variables
+# because they don't appear in docker inspect output or process listings.
+#
+# SETUP: Create the secrets directory and files before running docker-compose:
+#   mkdir -p .secrets
+#   echo "your-mongo-password" > .secrets/mongo_password.txt
+#   echo "your-grafana-password" > .secrets/grafana_password.txt
+#
+# CONNECTS TO:
+#   - K8s equivalent: devops/k8s/base/02-secrets.yaml
+#   - .env.example (lists required secrets)
+secrets:
+  mongo_password:
+    file: .secrets/mongo_password.txt
+  grafana_password:
+    file: .secrets/grafana_password.txt
