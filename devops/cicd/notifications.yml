@@ -1,0 +1,184 @@
+# ==============================================================================
+# Notification Webhook — Slack Deployment Alerts
+# ==============================================================================
+#
+# PURPOSE:
+#   Sends Slack notifications when the CD Pipeline completes (success or failure).
+#   This is the FOURTH and final pipeline in the CI/CD chain:
+#     1. CI Pipeline (ci-pipeline.yml) → Tests and quality checks
+#     2. Docker Build (docker-build.yml) → Build container images
+#     3. CD Pipeline (cd-pipeline.yml) → Deploy to K8s
+#     4. Notifications (this file) → Alert team on deploy status
+#
+# TRIGGER:
+#   - Automatically runs when "CD Pipeline - Kubernetes" workflow completes.
+#   - The `workflow_run` trigger watches the CD pipeline by its exact name.
+#     ⚠️ The name MUST match: cd-pipeline.yml → name: "CD Pipeline - Kubernetes"
+#
+# HOW IT CONNECTS:
+#   ┌──────────────┐ completes  ┌──────────────────┐  webhook   ┌─────────┐
+#   │ CD Pipeline  │───────────►│ Notifications    │───────────►│ Slack   │
+#   │ (cd-pipeline │            │ (this file)      │            │ Channel │
+#   │  .yml)       │            └──────────────────┘            └─────────┘
+#   └──────────────┘
+#
+# REQUIRED SECRETS:
+#   - SLACK_WEBHOOK_URL: Slack Incoming Webhook URL
+#     Setup: https://api.slack.com/messaging/webhooks
+#     Add the webhook URL as a repository secret in GitHub Settings → Secrets.
+#
+# MESSAGE FORMAT:
+#   Success: ✅ "Deployment Successful!" with repo and branch info
+#   Failure: ❌ "Deployment Failed!" with error details and link to workflow run
+# ==============================================================================
+
+name: Notification Webhook
+
+# ── Trigger: Watch the CD Pipeline ──
+# workflow_run triggers when another workflow completes.
+# The name MUST exactly match the CD pipeline's "name:" field.
+# CONNECTS TO: devops/cicd/cd-pipeline.yml → name: "CD Pipeline - Kubernetes"
+on:
+  workflow_run:
+    workflows:
+      - "CD Pipeline - Kubernetes"   # Exact name from cd-pipeline.yml
+    types: [completed]               # Triggers on both success and failure
+
+jobs:
+  # ===========================================
+  # Success Notification
+  # ===========================================
+  # Sends a Slack message when the CD pipeline succeeds.
+  # Only runs if the workflow concluded with 'success'.
+  notify-success:
+    name: Notify Success
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      # Send a formatted Slack Block Kit message.
+      # Block Kit provides rich formatting (headers, fields, buttons)
+      # compared to plain text messages.
+      #
+      # MESSAGE STRUCTURE:
+      #   Header: "Deployment Successful!"
+      #   Fields: Repository name and branch
+      #   Context: Who deployed (GitHub actor)
+      #
+      # GUARD: "if: env.SLACK_WEBHOOK_URL != ''" ensures no error
+      # if the secret isn't configured yet (e.g., in forks).
+      - name: Send Slack notification
+        if: env.SLACK_WEBHOOK_URL != ''
+        uses: slackapi/slack-github-action@v1.25.0
+        with:
+          payload: |
+            {
+              "text": "Deployment Successful! :white_check_mark:",
+              "blocks": [
+                {
+                  "type": "header",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "Deployment Successful!"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Repository:*\n${{ github.repository }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Branch:*\n${{ github.ref_name }}"
+                    }
+                  ]
+                },
+                {
+                  "type": "context",
+                  "elements": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "Deployed by: ${{ github.actor }}"
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          # SLACK_WEBHOOK_URL: Incoming Webhook URL from Slack app settings.
+          # This is stored as a GitHub repository secret.
+          # CONNECTS TO: devops/README.md → CI/CD Setup step 2 → required secrets
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
+
+  # ===========================================
+  # Failure Notification
+  # ===========================================
+  # Sends a Slack alert when the CD pipeline fails.
+  # Includes error information and a direct link to the failed workflow run
+  # for quick debugging.
+  notify-failure:
+    name: Notify Failure
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+
+    steps:
+      # Failure message includes additional information:
+      #   - Error conclusion (failure/cancelled)
+      #   - "View Workflow Run" button linking directly to the failed run
+      #
+      # CONNECTS TO:
+      #   - cd-pipeline.yml monitor-deployment → logs pod status on failure
+      #   - devops/k8s/monitoring/alerts.yml → also fires K8s-level alerts
+      - name: Send Slack notification
+        if: env.SLACK_WEBHOOK_URL != ''
+        uses: slackapi/slack-github-action@v1.25.0
+        with:
+          payload: |
+            {
+              "text": "Deployment Failed! :x:",
+              "blocks": [
+                {
+                  "type": "header",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "Deployment Failed!"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Repository:*\n${{ github.repository }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Branch:*\n${{ github.ref_name }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Error:*\n${{ github.event.workflow_run.conclusion }}"
+                    }
+                  ]
+                },
+                {
+                  "type": "actions",
+                  "elements": [
+                    {
+                      "type": "button",
+                      "text": {
+                        "type": "plain_text",
+                        "text": "View Workflow Run"
+                      },
+                      "url": "${{ github.event.workflow_run.html_url }}"
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK

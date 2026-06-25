@@ -1,0 +1,379 @@
+# ==============================================================================
+# CI Pipeline — Continuous Integration for CREO Retail
+# ==============================================================================
+#
+# PURPOSE:
+#   Runs automated quality checks on every push and pull request.
+#   This is the FIRST pipeline in the CI/CD chain:
+#     1. CI Pipeline (this file) → Lint, test, build, scan
+#     2. Docker Build (docker-build.yml) → Build container images
+#     3. CD Pipeline (cd-pipeline.yml) → Deploy to staging/production
+#     4. Notifications (notifications.yml) → Alert team on deploy status
+#
+# TRIGGER:
+#   - Push to main or develop branches
+#   - Pull requests targeting main (only if backend/ or frontend/ changed)
+#
+# HOW IT CONNECTS:
+#   ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+#   │ Developer    │────►│ GitHub PR    │────►│ CI Pipeline  │
+#   │ pushes code  │     │ opened       │     │ (this file)  │
+#   └──────────────┘     └──────────────┘     └──────┬───────┘
+#                                                     │
+#                              ┌──────────────────────┼──────────────┐
+#                              ▼                      ▼              ▼
+#                        ┌──────────┐          ┌──────────┐    ┌─────────┐
+#                        │ Backend  │          │ Frontend │    │Security │
+#                        │ Lint+Test│          │ Lint+Test│    │  Scan   │
+#                        └──────────┘          └──────────┘    └─────────┘
+#
+# SERVICES USED IN TESTS:
+#   - MongoDB 6.0 (matches devops/docker/docker-compose.yml)
+# ==============================================================================
+
+name: CI Pipeline
+
+# ── Trigger Configuration ──
+# Runs on pushes to main/develop and PRs targeting main.
+# Path filters ensure CI only runs when relevant code changes.
+on:
+  push:
+    branches:
+      - main      # Production branch
+      - develop   # Development branch
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'backend/**'    # Only run if backend code changed
+      - 'frontend/**'   # Only run if frontend code changed
+
+# ── Global Environment Variables ──
+# Shared across all jobs. Version-pinning ensures consistency.
+# CONNECTS TO: Dockerfile.backend uses python:3.10, Dockerfile.frontend uses node:18
+env:
+  NODE_VERSION: '18'       # Matches Dockerfile.frontend FROM node:18-alpine
+  PYTHON_VERSION: '3.10'   # Matches Dockerfile.backend FROM python:3.10-slim-bullseye
+
+jobs:
+  # ===========================================
+  # Backend CI — Linting
+  # ===========================================
+  # Checks Python code quality and style consistency.
+  # WHY: Catches syntax errors, import issues, and formatting problems
+  #       before they reach the test suite.
+  backend-lint:
+    name: Backend Linting
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend  # All commands run from backend/ directory
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Set up Python version matching the production Dockerfile
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # Cache pip packages to speed up subsequent runs.
+      # Cache key includes req.txt hash – cache is invalidated when deps change.
+      # CONNECTS TO: backend/req.txt (dependency file)
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-backend-${{ hashFiles('backend/req.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-backend-
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install flake8 black isort mypy  # Linting tools (not in req.txt)
+
+      # flake8: Catches Python syntax errors and undefined names.
+      # --select=E9,F63,F7,F82: Only check for critical errors (not style).
+      - name: Run flake8
+        run: |
+          # Stop the build if there are Python syntax errors or undefined names
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+
+      # black: Enforces consistent code formatting (PEP 8 compliant).
+      # --check: Don't modify files, just report if formatting is wrong.
+      - name: Run black check
+        run: |
+          black --check --diff .
+
+      # isort: Ensures import statements are sorted and grouped correctly.
+      - name: Run isort check
+        run: |
+          isort --check-only --diff .
+
+      # mypy: Static type checker. --ignore-missing-imports handles third-party
+      # packages without type stubs. "|| true" prevents build failure on type errors
+      # (treated as warnings, not blockers).
+      - name: Run mypy type check
+        run: |
+          mypy . --ignore-missing-imports || true
+
+  # ===========================================
+  # Backend CI — Tests
+  # ===========================================
+  # Runs the backend test suite with pytest against real MongoDB service.
+  # This validates that the backend integrates correctly with its data store.
+  #
+  # SERVICE CONTAINERS:
+  #   GitHub Actions spins up MongoDB as Docker container alongside
+  #   the test runner. This mirrors the production docker-compose setup.
+  #
+  # CONNECTS TO:
+  #   - devops/docker/docker-compose.yml → mongo service
+  #   - devops/k8s/base/09-mongo-deployment.yaml → mongo version (6.0)
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    # ── Test Service Containers ──
+    # These containers are accessible via localhost within the test runner.
+    services:
+      # MongoDB service for integration tests.
+      # Port 27017 is mapped to localhost:27017.
+      # Health check ensures MongoDB is fully ready before tests start.
+      mongo:
+        image: mongo:6.0  # Same version as docker-compose.yml and K8s
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval db.adminCommand('ping')"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-backend-${{ hashFiles('backend/req.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-backend-
+
+      # Install production dependencies (req.txt) plus test dependencies.
+      # CONNECTS TO: backend/req.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r req.txt
+          pip install pytest pytest-cov pytest-asyncio  # Test framework + async support
+
+      # Run pytest with coverage reporting.
+      # Environment variables point to the service containers above.
+      # NOTE: MONGODB_URL uses "localhost" here (not "mongo") because
+      #       service containers are on the host network in GitHub Actions.
+      - name: Run tests with pytest
+        env:
+          MONGODB_URL: mongodb://localhost:27017/retail_db_test  # Test database
+        run: |
+          pytest tests/ -v --cov=. --cov-report=xml --cov-report=html
+
+      # Upload coverage report to Codecov for PR comments and tracking.
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: ./coverage.xml
+          directory: ./coverage
+          flags: backend
+          name: backend
+
+  # ===========================================
+  # Frontend CI — Linting
+  # ===========================================
+  # Runs ESLint on the React/Vite frontend code.
+  # CONNECTS TO: frontend/eslint.config.js (ESLint configuration)
+  frontend-lint:
+    name: Frontend Linting
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Node version matches Dockerfile.frontend FROM node:18-alpine.
+      # cache-dependency-path ensures npm cache is keyed to the lockfile.
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      # npm ci: Clean install from lockfile (deterministic, no package.json modifications).
+      # This is faster and more reliable than npm install in CI environments.
+      - name: Install dependencies
+        run: npm ci
+
+      # Run ESLint as configured in frontend/eslint.config.js
+      - name: Run ESLint
+        run: npm run lint
+
+  # ===========================================
+  # Frontend CI — Tests
+  # ===========================================
+  # Runs the frontend test suite (likely Vitest or Jest based on Vite setup).
+  # --ci flag: Disables interactive mode and watch mode.
+  # --coverage: Generates coverage report for Codecov.
+  frontend-tests:
+    name: Frontend Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test -- --coverage --ci
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: ./coverage/lcov.info
+          flags: frontend
+          name: frontend
+
+  # ===========================================
+  # Frontend CI — Build Verification
+  # ===========================================
+  # Verifies that the frontend builds successfully.
+  # The build artifacts are uploaded for potential use by the CD pipeline.
+  # CONNECTS TO: Dockerfile.frontend Stage 2 (RUN npm run build)
+  frontend-build:
+    name: Frontend Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Runs "vite build" → outputs to frontend/dist/
+      - name: Build application
+        run: npm run build
+
+      # Upload built files as GitHub Actions artifacts.
+      # Retained for 7 days in case they're needed for debugging or deployment.
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: frontend/dist
+          retention-days: 7
+
+  # ===========================================
+  # Security Scanning
+  # ===========================================
+  # Scans the entire repository for known vulnerabilities using Trivy.
+  # Results are uploaded to GitHub's Security tab for visibility.
+  #
+  # CONNECTS TO:
+  #   - devops/cicd/docker-build.yml also runs Trivy on built Docker images
+  #   - devops/cicd/code-quality.yml runs additional SAST scanning
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write  # Required to upload SARIF results
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Trivy scans for:
+      # - Known CVEs in dependencies (Python packages, npm packages)
+      # - Misconfigurations in Dockerfiles, K8s manifests
+      # - Exposed secrets or credentials
+      - name: Run Trivy vulnerability scanner
+        uses: aquasec/trivy-action@master
+        with:
+          scan-type: 'fs'             # Filesystem scan (not image scan)
+          scan-ref: '.'               # Scan entire repository
+          format: 'sarif'             # GitHub-compatible output format
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'   # Only report critical and high severity
+
+      # Upload results to GitHub Security tab
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  # ===========================================
+  # Dependency Check
+  # ===========================================
+  # Checks for outdated and insecure dependencies in both
+  # Python (pip) and JavaScript (npm) ecosystems.
+  dependency-check:
+    name: Dependency Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # npm-check-updates: Reports which npm packages have newer versions.
+      # --doctor: Runs tests after each upgrade to find breaking changes.
+      - name: Run npm dependency check
+        run: |
+          npm install -g npm-check-updates
+          ncu --doctor || true
+
+      # pip-audit: Checks Python dependencies against known vulnerability databases.
+      # "|| true": Don't fail the pipeline on findings (informational).
+      - name: Check Python dependencies
+        run: |
+          pip install pip-audit
+          pip-audit || true

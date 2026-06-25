@@ -1,0 +1,255 @@
+# ==============================================================================
+# Docker Build and Push — Container Image Pipeline
+# ==============================================================================
+#
+# PURPOSE:
+#   Builds Docker images for the backend and frontend, pushes them to
+#   GitHub Container Registry (GHCR), and runs security scans on the images.
+#   This is the SECOND pipeline in the CI/CD chain:
+#     1. CI Pipeline (ci-pipeline.yml) → Tests and quality checks
+#     2. Docker Build (this file) → Build and push container images
+#     3. CD Pipeline (cd-pipeline.yml) → Deploy to K8s using these images
+#
+# TRIGGER:
+#   - Push to main/develop branches
+#   - Version tags (v*)
+#   - Pull requests if Docker-related files change
+#
+# HOW IT CONNECTS:
+#   ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
+#   │ CI Pipeline  │     │ Docker Build │     │ CD Pipeline  │
+#   │ (tests pass) │     │ (this file)  │────►│ (deploys)    │
+#   └──────────────┘     └──────┬───────┘     └──────────────┘
+#                               │
+#                    ┌──────────┼──────────┐
+#                    ▼                     ▼
+#            ┌──────────────┐     ┌──────────────┐
+#            │ Backend Image│     │Frontend Image│
+#            │ → GHCR       │     │ → GHCR       │
+#            └──────┬───────┘     └──────┬───────┘
+#                   │                     │
+#                   ▼                     ▼
+#            ┌──────────────┐     ┌──────────────┐
+#            │ Trivy Scan   │     │ Trivy Scan   │
+#            │ (security)   │     │ (security)   │
+#            └──────────────┘     └──────────────┘
+#
+# REGISTRY:
+#   Images are pushed to ghcr.io (GitHub Container Registry).
+#   Example image paths:
+#     ghcr.io/<org>/creo-backend:latest
+#     ghcr.io/<org>/creo-frontend:v1.2.3
+# ==============================================================================
+
+name: Docker Build and Push
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    tags:
+      - 'v*'    # Triggered on version tags (semantic versioning)
+  pull_request:
+    branches:
+      - main
+    paths:
+      # Only trigger when Docker-related files change
+      - 'backend/**'             # Backend code changes
+      - 'frontend/**'            # Frontend code changes
+      - 'devops/docker/**'       # Dockerfiles or docker config changes
+      - '.github/workflows/docker.yml'  # This workflow file itself
+
+# ── Registry and Image Names ──
+env:
+  REGISTRY: ghcr.io
+  # Image names include the repository path for proper GHCR namespacing.
+  # These match the image references in:
+  #   - devops/docker/docker-compose.yml (BACKEND_IMAGE, FRONTEND_IMAGE)
+  #   - devops/k8s/base/04-backend-deployment.yaml (container image)
+  #   - devops/k8s/base/06-frontend-deployment.yaml (container image)
+  IMAGE_NAME_Backend: ${{ github.repository }}-creo-backend
+  IMAGE_NAME_Frontend: ${{ github.repository }}-creo-frontend
+
+jobs:
+  # ===========================================
+  # Build Backend Docker Image
+  # ===========================================
+  # Uses Docker Buildx for multi-platform builds (amd64 + arm64).
+  # Buildx caches layers in GitHub Actions cache for faster rebuilds.
+  #
+  # CONNECTS TO: devops/docker/Dockerfile.backend (multi-stage build)
+  docker-backend:
+    name: Build Backend Docker Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read    # Read repository files
+      packages: write   # Push to GHCR
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Docker Buildx enables multi-platform builds and advanced caching.
+      # WHY: Allows building images for both AMD64 (Intel/AMD servers) and
+      # ARM64 (AWS Graviton, Apple Silicon) from a single build step.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Authenticate with GHCR to push images.
+      # GITHUB_TOKEN is automatically provided by GitHub Actions.
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Generate Docker image tags from Git metadata:
+      # - SHA tag: abc1234 (unique per commit)
+      # - Branch tag: main, develop (floating)
+      # - Version tags: 1.2.3, 1.2 (from git tags like v1.2.3)
+      # - "latest" tag: only on the default branch
+      - name: Extract metadata for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_Backend }}
+          tags: |
+            type=sha,prefix=,suffix=,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # Build and push the backend image.
+      # CONNECTS TO: devops/docker/Dockerfile.backend
+      # - context: "." (project root) because Dockerfile copies from backend/
+      # - push: false on PRs (build-only verification), true on pushes
+      # - platforms: linux/amd64,linux/arm64 (multi-arch)
+      # - cache: GitHub Actions cache for Docker layers (faster rebuilds)
+      - name: Build and push backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./devops/docker/Dockerfile.backend
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}  # Don't push on PRs
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha          # Read cache from GitHub Actions
+          cache-to: type=gha,mode=max   # Write cache to GitHub Actions
+          build-args: |
+            ENVIRONMENT=production
+
+  # ===========================================
+  # Build Frontend Docker Image
+  # ===========================================
+  # Same structure as backend build but with frontend-specific build args.
+  # CONNECTS TO: devops/docker/Dockerfile.frontend (3-stage build)
+  docker-frontend:
+    name: Build Frontend Docker Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_Frontend }}
+          tags: |
+            type=sha,prefix=,suffix=,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # Frontend build args inject the API URL at build time.
+      # VITE_API_URL is baked into the static JS bundle by Vite.
+      # CONNECTS TO:
+      #   - Dockerfile.frontend ARG VITE_API_URL
+      #   - devops/docker/docker-compose.yml → frontend.build.args.VITE_API_URL
+      #   - devops/k8s/base/01-configmaps.yaml → VITE_API_URL
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./devops/docker/Dockerfile.frontend
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            VITE_API_URL=${{ vars.FRONTEND_API_URL || 'http://localhost:8000' }}
+
+  # ===========================================
+  # Security Scan — Backend Image
+  # ===========================================
+  # Scans the built backend image for known vulnerabilities (CVEs).
+  # Runs AFTER the image is built (needs: docker-backend).
+  #
+  # CONNECTS TO:
+  #   - ci-pipeline.yml security-scan (scans source code)
+  #   - code-quality.yml sast-scan (Bandit for Python)
+  #   - devops/k8s/monitoring/alerts.yml (runtime security alerts)
+  scan-backend:
+    name: Security Scan Backend
+    needs: docker-backend   # Wait for image to be pushed
+    runs-on: ubuntu-latest
+    container:
+      image: aquasec/trivy:latest  # Run inside Trivy container
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Trivy image scan: Checks the container image layers for:
+      # - HIGH/CRITICAL CVEs in OS packages (Debian base)
+      # - Vulnerabilities in Python packages
+      # --exit-code 1: Fail the pipeline if vulnerabilities are found
+      - name: Run Trivy vulnerability scanner
+        run: |
+          trivy image --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --no-progress \
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_Backend }}:${{ github.sha }}
+
+  # ===========================================
+  # Security Scan — Frontend Image
+  # ===========================================
+  # Same as backend scan but for the frontend image.
+  scan-frontend:
+    name: Security Scan Frontend
+    needs: docker-frontend
+    runs-on: ubuntu-latest
+    container:
+      image: aquasec/trivy:latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        run: |
+          trivy image --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --no-progress \
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_Frontend }}:${{ github.sha }}
