@@ -310,3 +310,70 @@ def validate_layout(fmt, width, height, elements):
     # Placeholder for geometric validation (e.g. is logo top_right?)
     # elements = [{"type": "logo", "box": (x1, y1, x2, y2)}, ...]
     return True
+
+
+def check_safe_zones(img_or_path, format_name, tolerance=0.01, diff_threshold=15):
+    """
+    Scans the actual rendered banner image pixels in the top and bottom safe zones.
+    Detects if any non-background content exists in these regions.
+    """
+    try:
+        from compliance_rules import SAFE_ZONES
+        
+        # 1. Load image if path is given
+        if isinstance(img_or_path, str):
+            img = cv2.imread(img_or_path)
+            if img is None:
+                return {"pass": False, "reason": f"Could not read image from path: {img_or_path}"}
+        else:
+            img = img_or_path
+
+        h, w = img.shape[:2]
+
+        # 2. Determine safe zone heights using compliance rules
+        if format_name == "instagram_story":
+            safe_top = 200
+            safe_bottom = 250
+        else:
+            sz = SAFE_ZONES.get(format_name, {"top": 50, "bottom": 50})
+            safe_top = sz.get("top", 50)
+            safe_bottom = sz.get("bottom", 50)
+
+        # If both safe zones are 0, it automatically passes
+        if safe_top == 0 and safe_bottom == 0:
+            return {"pass": True}
+
+        # 3. Sample the background color from the top-left corner (0, 0)
+        # We use a 5x5 region to average/median out any border noise
+        corner_region = img[0:5, 0:5]
+        bg_color = np.median(corner_region, axis=(0, 1)).astype(np.int32)
+
+        # 4. Check zones
+        zones = []
+        if safe_top > 0:
+            zones.append((img[0:safe_top, :], "top"))
+        if safe_bottom > 0:
+            zones.append((img[h-safe_bottom:h, :], "bottom"))
+
+        for zone, name in zones:
+            # Calculate color difference for each pixel
+            diff = np.abs(zone.astype(np.int32) - bg_color)
+            diff_sum = np.sum(diff, axis=2)
+
+            # Count pixels that deviate from background color by more than the threshold
+            non_bg_pixels = np.sum(diff_sum > diff_threshold)
+            total_pixels = zone.shape[0] * zone.shape[1]
+            content_ratio = non_bg_pixels / total_pixels
+
+            if content_ratio > tolerance:
+                return {
+                    "pass": False,
+                    "reason": f"Content detected in {name} safe zone ({(content_ratio*100):.1f}% of zone occupied)."
+                }
+
+        return {"pass": True}
+        
+    except Exception as e:
+        print(f"Safe zone check error: {e}")
+        return {"pass": False, "reason": f"Failed to check safe zones: {str(e)}"}
+

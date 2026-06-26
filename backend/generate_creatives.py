@@ -2,7 +2,7 @@ from formats import FORMATS
 from background_generator import generate_background
 from composer import compose_creative
 from exporter import export_image
-from validator import validate_text_content, validate_image_content, validate_spec
+from validator import validate_text_content, validate_image_content, validate_spec, check_safe_zones
 
 def generate_all(spec, products, logo):
     outputs = {}
@@ -76,6 +76,22 @@ def generate_all(spec, products, logo):
             # Pass list of products to composer
             img = compose_creative(bg, products, logo, spec, fmt)
             
+            # --- Addition 2: Safe Zone Checker with actual pixel measurement ---
+            import cv2
+            import numpy as np
+            from compliance_rules import ERROR_CODES
+            
+            img_np = np.array(img)
+            if img_np.shape[2] == 4:
+                img_cv = cv2.cvtColor(img_np, cv2.COLOR_RGBA2BGR)
+            else:
+                img_cv = cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
+                
+            sz_res = check_safe_zones(img_cv, fmt)
+            if not sz_res["pass"]:
+                validation["valid"] = False
+                validation["errors"].append(f"[{ERROR_CODES['SAFE_ZONE_VIOLATION']}] {fmt}: {sz_res['reason']}")
+            
             # Requirement: Enable download in final Jpeg and Png.
             # We generate both
             png_b64 = export_image(img, format="PNG")
@@ -90,5 +106,9 @@ def generate_all(spec, products, logo):
             # We return a simple error object or just skip this format
             print(f"Skipping format {fmt} due to error: {e}")
             outputs[fmt] = {"error": str(e)}
+
+    # Block generation on post-generation validation failure (e.g. Safe Zones)
+    if not validation["valid"]:
+        return {"validation": validation}
 
     return outputs
