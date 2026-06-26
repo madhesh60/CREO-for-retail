@@ -164,6 +164,19 @@ def validate_image_content(image_obj):
                  img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
 
         if img is not None:
+             # 0. Packshot Quality Check
+             quality = check_packshot_quality(img)
+             if not quality["pass"]:
+                 return {
+                     "valid": False,
+                     "type": "packshot_too_small",
+                     "message": f"[{ERROR_CODES['PACKSHOT_TOO_SMALL']}] {quality['reason']}"
+                 }
+             
+             warning_msg = None
+             if "warning" in quality:
+                 warning_msg = f"[{ERROR_CODES['PACKSHOT_OFF_CENTER']}] {quality['warning']}"
+
              # 1. Human Detection
              gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
              # Load face cascade
@@ -187,6 +200,14 @@ def validate_image_content(image_obj):
                      "requires_compliance": True,
                      "type": "alcohol",
                      "message": f"[{ERROR_CODES['ALCOHOL_LOCKUP']}] Alcohol product visual detected. Mandatory Drinkaware compliance required."
+                 }
+
+             if warning_msg:
+                 return {
+                     "valid": True,
+                     "warning": True,
+                     "type": "packshot_off_center",
+                     "message": warning_msg
                  }
 
     except Exception as e:
@@ -241,6 +262,49 @@ def detect_bottles(img):
         print(f"Bottle detection error: {e}")
         
     return False
+
+def check_packshot_quality(img):
+    """
+    Check if the product packshot has acceptable coverage and is reasonably centered.
+    """
+    try:
+        height, width = img.shape[:2]
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        
+        # threshold to separate product from background
+        # We assume the background is white/light (>=240). 
+        # Using THRESH_BINARY_INV, the light background becomes black (0),
+        # and the darker product becomes white (255).
+        _, thresh = cv2.threshold(gray, 240, 255, cv2.THRESH_BINARY_INV)
+        
+        contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        
+        if not contours:
+            return {"pass": False, "reason": "No product detected in packshot"}
+        
+        # find the biggest contour — that's the product
+        largest = max(contours, key=cv2.contourArea)
+        area = cv2.contourArea(largest)
+        total_area = height * width
+        coverage = area / total_area
+        
+        if coverage < 0.1:
+            return {"pass": False, "reason": "Product too small in packshot — must cover at least 10% of image"}
+        
+        x, y, w, h = cv2.boundingRect(largest)
+        center_x = x + w // 2
+        img_cx = width // 2
+        
+        # check if product center is within middle 60% of image horizontally
+        if abs(center_x - img_cx) > width * 0.3:
+            return {"pass": True, "warning": "Product is too far off-center horizontally", "coverage": round(coverage * 100, 1)}
+        
+        return {"pass": True, "coverage": round(coverage * 100, 1)}
+        
+    except Exception as e:
+        print(f"Packshot quality check error: {e}")
+        return {"pass": False, "reason": f"Failed to analyze packshot image: {str(e)}"}
+
 
 def validate_layout(fmt, width, height, elements):
     # Placeholder for geometric validation (e.g. is logo top_right?)

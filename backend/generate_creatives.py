@@ -33,6 +33,10 @@ def generate_all(spec, products, logo):
     for prod in products:
         img_val = validate_image_content(prod)
         
+        # Capture warnings
+        if img_val.get("warning") and img_val.get("message"):
+            validation["warnings"].append(img_val["message"])
+        
         if not img_val["valid"]:
             # Handle People Detection
             if img_val.get("type") == "people":
@@ -52,6 +56,12 @@ def generate_all(spec, products, logo):
                 else:
                     # User confirmed compliance, force alcohol mode in composer
                     spec["is_alcohol"] = True
+            
+            # Handle general errors (like packshot size / quality failures)
+            else:
+                validation["valid"] = False
+                validation["errors"].append(img_val["message"])
+                break
 
     outputs["validation"] = validation
 

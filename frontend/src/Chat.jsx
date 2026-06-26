@@ -94,227 +94,263 @@ export default function Chat() {
   };
 
   return (
-    <>
-      <div style={styles.hero}>
-        <div style={styles.heroContent}>
-          <div style={styles.illustration}>
-            {/* SVG illustration */}
-            <svg viewBox="0 0 200 250" style={styles.illustrationSvg} xmlns="http://www.w3.org/2000/svg">
-              <ellipse cx="100" cy="140" rx="60" ry="70" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              <circle cx="100" cy="70" r="40" fill="none" stroke="currentColor" strokeWidth="2" />
-              <path d="M70 50 Q60 30 80 40" fill="none" stroke="currentColor" strokeWidth="2" />
-              <path d="M130 50 Q140 30 120 40" fill="none" stroke="currentColor" strokeWidth="2" />
-              <circle cx="85" cy="65" r="4" fill="none" stroke="currentColor" strokeWidth="1" />
-              <circle cx="115" cy="65" r="4" fill="none" stroke="currentColor" strokeWidth="1" />
-              <path d="M90 85 Q100 95 110 85" fill="none" stroke="currentColor" strokeWidth="2" />
-              <path d="M100 110 L100 120" stroke="currentColor" strokeWidth="3" />
-              <line x1="70" y1="190" x2="70" y2="220" stroke="currentColor" strokeWidth="3" />
-              <line x1="130" y1="190" x2="130" y2="220" stroke="currentColor" strokeWidth="3" />
-              <line x1="50" y1="190" x2="50" y2="220" stroke="currentColor" strokeWidth="3" />
-              <line x1="150" y1="190" x2="150" y2="220" stroke="currentColor" strokeWidth="3" />
-              <path d="M40 140 Q20 160 40 180" fill="none" stroke="currentColor" strokeWidth="2" />
-              <ellipse cx="100" cy="50" rx="50" ry="8" fill="none" stroke="currentColor" strokeWidth="2" />
-              <circle cx="60" cy="50" r="6" fill="none" stroke="currentColor" strokeWidth="1" />
-              <circle cx="140" cy="50" r="6" fill="none" stroke="currentColor" strokeWidth="1" />
-              <rect x="80" y="60" width="40" height="12" rx="6" fill="none" stroke="currentColor" strokeWidth="2" />
-              <line x1="80" y1="66" x2="120" y2="66" stroke="currentColor" strokeWidth="1" />
-              <path d="M140 70 Q150 80 140 90" fill="none" stroke="currentColor" strokeWidth="1" />
-              <path d="M160 120 Q180 140 160 160" fill="none" stroke="currentColor" strokeWidth="3" />
-              <circle cx="160" cy="140" r="3" fill="none" stroke="currentColor" strokeWidth="1" />
-              <path d="M20 230 Q50 210 80 230 Q110 210 140 230 Q170 210 200 230" fill="none" stroke="currentColor" strokeWidth="2" />
-            </svg>
-          </div>
-          <div style={styles.heroText}>
-            <h1 style={styles.heroTitle}>CREO Retail Creative<br />Studio</h1>
-          </div>
-        </div>
-
-        <div style={styles.panel}>
-          <div style={styles.formGrid}>
-            <div style={styles.sectionTitle}>Content</div>
-
-            <div style={styles.fullWidth}>
-              <label style={styles.label}>Main Message</label>
-              <input
-                name="main_message"
-                placeholder="e.g. Summer Sale"
-                value={form.main_message}
-                onChange={handleChange}
-                style={styles.input}
-              />
-            </div>
-
-            <div style={styles.fullWidth}>
-              <label style={styles.label}>Sub Message</label>
-              <input
-                name="sub_message"
-                placeholder="e.g. Up to 50% Off"
-                value={form.sub_message}
-                onChange={handleChange}
-                style={styles.input}
-              />
-            </div>
-
-            <div>
-              <label style={styles.label}>
-                CTA Text {form.value_tile_type === "Clubcard Value Tile" && <span style={{ color: '#cc0000', fontSize: '12px' }}>(Disabled for Clubcard)</span>}
-              </label>
-              <input
-                name="cta_text"
-                placeholder="e.g. Shop Now"
-                value={form.value_tile_type === "Clubcard Value Tile" ? "" : form.cta_text}
-                onChange={handleChange}
-                style={{ ...styles.input, opacity: form.value_tile_type === "Clubcard Value Tile" ? 0.5 : 1, cursor: form.value_tile_type === "Clubcard Value Tile" ? 'not-allowed' : 'text' }}
-                disabled={form.value_tile_type === "Clubcard Value Tile"}
-              />
-            </div>
-
-            <div>
-              <label style={styles.label}>Style</label>
-              <input
-                name="style"
-                placeholder="clean / bold"
-                value={form.style}
-                onChange={handleChange}
-                style={styles.input}
-              />
-            </div>
-
-            <div style={styles.sectionTitle}>Customization</div>
-
-            <div>
-              <label style={styles.label}>Background Color</label>
-              <div style={styles.colorWrapper}>
+    <div style={{ padding: '32px 0' }}>
+        <div style={styles.splitPanel}>
+          {/* LEFT COLUMN: Upload Zones and Previews */}
+          <div style={styles.leftColumn}>
+            <div style={{ ...styles.sectionTitle, marginBottom: '0px' }}>Assets & Live Preview</div>
+            
+            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+              {/* Product Packshots Dropzone */}
+              <div 
+                style={{ ...styles.uploadZone, flex: '1 1 180px' }} 
+                onClick={() => document.getElementById('products-input').click()}
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#4f46e5' }}>
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <p style={styles.uploadZoneTitle}>Product Packshot(s)</p>
+                <p style={styles.uploadZoneSubtitle}>Upload up to 3 files</p>
                 <input
-                  type="color"
-                  name="background_color"
-                  value={form.background_color}
-                  onChange={handleChange}
-                  style={styles.colorInput}
+                  id="products-input"
+                  type="file"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={(e) => setProducts(Array.from(e.target.files).slice(0, 3))}
                 />
-                <span style={styles.colorValue}>{form.background_color}</span>
-                {user && (
-                  <button
-                    onClick={() => addColor(form.background_color)}
-                    title="Save to my colors"
-                    style={{
-                      border: 'none',
-                      background: 'none',
-                      cursor: 'pointer',
-                      fontSize: '18px',
-                      padding: '0 4px',
-                      opacity: 0.6
-                    }}
-                  >
-                    💾
-                  </button>
-                )}
+              </div>
+
+              {/* Logo Dropzone */}
+              <div 
+                style={{ ...styles.uploadZone, flex: '1 1 180px' }} 
+                onClick={() => document.getElementById('logo-input').click()}
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#7c3aed' }}>
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
+                </svg>
+                <p style={styles.uploadZoneTitle}>Brand Logo</p>
+                <p style={styles.uploadZoneSubtitle}>Upload logo image</p>
+                <input
+                  id="logo-input"
+                  type="file"
+                  style={{ display: 'none' }}
+                  onChange={(e) => setLogo(e.target.files[0])}
+                />
               </div>
             </div>
 
-            <div>
-              <label style={styles.label}>Badge Color</label>
-              <div style={styles.colorWrapper}>
-                <input
-                  type="color"
-                  name="badge_color"
-                  value={form.badge_color}
-                  onChange={handleChange}
-                  style={styles.colorInput}
-                />
-                <span style={styles.colorValue}>{form.badge_color}</span>
+            {/* Preview Section */}
+            {products.length === 0 && !logo ? (
+              /* Visual Placeholder matching the user's mockup */
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', border: '1px solid #cbd5e1', borderRadius: '16px', padding: '60px 20px', minHeight: '300px', backgroundColor: '#f8fafc', color: '#94a3b8' }}>
+                <div style={{ width: '120px', height: '100px', border: '2px solid #cbd5e1', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '16px', position: 'relative' }}>
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#cbd5e1' }}>
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                  <div style={{ position: 'absolute', bottom: '-8px', right: '-8px', width: '24px', height: '24px', borderRadius: '50%', backgroundColor: '#fff', border: '2px solid #cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '14px', color: '#cbd5e1' }}>+</div>
+                </div>
+                <span style={{ fontWeight: 'bold', fontSize: '16px', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Upload the Image</span>
               </div>
-            </div>
-
-            <div style={styles.fullWidth}>
-              <label style={styles.label}>Badge Shape</label>
-              <select
-                name="badge_shape"
-                value={form.badge_shape}
-                onChange={handleChange}
-                style={styles.select}
-              >
-                <option value="">Random (Dynamic)</option>
-                <option value="circle">Circle</option>
-                <option value="square">Square</option>
-                <option value="hexagon">Hexagon</option>
-              </select>
-            </div>
-
-            <div style={styles.fullWidth}>
-              <label style={styles.label}>Tesco Tag (Mandatory for Tesco/Pinterest)</label>
-              <select
-                name="tesco_tag"
-                value={form.tesco_tag}
-                onChange={handleChange}
-                style={styles.select}
-              >
-                <option value="">None</option>
-                <option value="Only at Tesco">Only at Tesco</option>
-                <option value="Available at Tesco">Available at Tesco</option>
-                <option value="Selected stores. While stocks last.">Selected stores. While stocks last.</option>
-              </select>
-            </div>
-
-            <div style={styles.fullWidth}>
-              <label style={styles.label}>Value Tile</label>
-              <select name="value_tile_type" value={form.value_tile_type} onChange={handleChange} style={styles.select}>
-                <option value="">None</option>
-                <option value="New">New</option>
-                <option value="White Value Tile">White Value Tile</option>
-                <option value="Clubcard Value Tile">Clubcard Value Tile</option>
-              </select>
-            </div>
-
-            {form.value_tile_type === "Clubcard Value Tile" && (
-              <div style={{ ...styles.fullWidth, padding: '12px', background: '#FFFDE7', borderRadius: '8px', border: '1px solid #FFD600', marginBottom: '20px' }}>
-                <div style={{ color: '#00539F', fontWeight: 'bold', marginBottom: '8px', fontSize: '14px' }}>Clubcard Details</div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
-                  <div>
-                    <label style={{ fontSize: '12px', color: '#666' }}>Clubcard Price</label>
-                    <input name="clubcard_price" placeholder="£3.50" value={form.clubcard_price} onChange={handleChange} style={{ ...styles.input, width: '100%' }} />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: '12px', color: '#666' }}>Regular Price</label>
-                    <input name="regular_price" placeholder="£5.00" value={form.regular_price} onChange={handleChange} style={{ ...styles.input, width: '100%' }} />
-                  </div>
-                </div>
-                <div>
-                  <label style={{ fontSize: '12px', color: '#666' }}>End Date (Strictly DD/MM)</label>
-                  <input name="clubcard_date" placeholder="DD/MM" value={form.clubcard_date} onChange={handleChange} style={{ ...styles.input, width: '100%' }} />
-                </div>
-                <div style={{ fontSize: '11px', color: '#E65100', marginTop: '8px', padding: '4px', background: 'rgba(230, 81, 0, 0.1)', borderRadius: '4px' }}>
-                  ⚠ Mandatory disclaimer ending in <b>{form.clubcard_date || 'DD/MM'}</b> will be applied. No CTAs permitted.
+            ) : (
+              <div style={styles.previewSection}>
+                <div style={{ ...styles.sectionTitle, marginBottom: '8px' }}>Uploaded Media Previews</div>
+                <div style={styles.previewGrid}>
+                  {products.map((prod, idx) => (
+                    <div key={idx} style={styles.previewCard}>
+                      <span style={styles.previewBadge}>Packshot {idx + 1}</span>
+                      <img src={URL.createObjectURL(prod)} style={styles.previewThumb} alt={`Product ${idx+1}`} />
+                      <button style={styles.removeBtn} onClick={() => setProducts(prev => prev.filter((_, i) => i !== idx))}>✕</button>
+                    </div>
+                  ))}
+                  {logo && (
+                    <div style={styles.previewCard}>
+                      <span style={styles.previewBadge}>Logo</span>
+                      <img src={URL.createObjectURL(logo)} style={styles.previewThumb} alt="Logo" />
+                      <button style={styles.removeBtn} onClick={() => setLogo(null)}>✕</button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
+          </div>
 
-            <div style={styles.sectionTitle}>Assets</div>
+          {/* RIGHT COLUMN: Configuration Form */}
+          <div style={styles.rightColumn}>
+            <div style={styles.formGrid}>
+              <div style={styles.sectionTitle}>Content</div>
 
-            <div>
-              <label style={styles.label}>Product Image(s) (Max 3)</label>
-              <input
-                type="file"
-                multiple
-                onChange={(e) => setProducts(Array.from(e.target.files).slice(0, 3))}
-                style={styles.fileInput}
-              />
-              {products.length > 0 && (
-                <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>
-                  {products.length} file(s) selected
+              <div style={styles.fullWidth}>
+                <label style={styles.label}>Main Message</label>
+                <input
+                  name="main_message"
+                  placeholder="e.g. Summer Sale"
+                  value={form.main_message}
+                  onChange={handleChange}
+                  style={styles.input}
+                />
+              </div>
+
+              <div style={styles.fullWidth}>
+                <label style={styles.label}>Sub Message</label>
+                <input
+                  name="sub_message"
+                  placeholder="e.g. Up to 50% Off"
+                  value={form.sub_message}
+                  onChange={handleChange}
+                  style={styles.input}
+                />
+              </div>
+
+              <div>
+                <label style={styles.label}>
+                  CTA Text {form.value_tile_type === "Clubcard Value Tile" && <span style={{ color: '#cc0000', fontSize: '12px' }}>(Disabled for Clubcard)</span>}
+                </label>
+                <input
+                  name="cta_text"
+                  placeholder="e.g. Shop Now"
+                  value={form.value_tile_type === "Clubcard Value Tile" ? "" : form.cta_text}
+                  onChange={handleChange}
+                  style={{ ...styles.input, opacity: form.value_tile_type === "Clubcard Value Tile" ? 0.5 : 1, cursor: form.value_tile_type === "Clubcard Value Tile" ? 'not-allowed' : 'text' }}
+                  disabled={form.value_tile_type === "Clubcard Value Tile"}
+                />
+              </div>
+
+              <div>
+                <label style={styles.label}>Style</label>
+                <input
+                  name="style"
+                  placeholder="clean / bold"
+                  value={form.style}
+                  onChange={handleChange}
+                  style={styles.input}
+                />
+              </div>
+
+              <div style={styles.sectionTitle}>Customization</div>
+
+              <div>
+                <label style={styles.label}>Background Color</label>
+                <div style={styles.colorWrapper}>
+                  <input
+                    type="color"
+                    name="background_color"
+                    value={form.background_color}
+                    onChange={handleChange}
+                    style={styles.colorInput}
+                  />
+                  <span style={styles.colorValue}>{form.background_color}</span>
+                  {user && (
+                    <button
+                      onClick={() => addColor(form.background_color)}
+                      title="Save to my colors"
+                      style={{
+                        border: 'none',
+                        background: 'none',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '0 4px',
+                        opacity: 0.6
+                      }}
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#64748b' }}>
+                        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                        <polyline points="17 21 17 13 7 13 7 21" />
+                        <polyline points="7 3 7 8 15 8" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label style={styles.label}>Badge Color</label>
+                <div style={styles.colorWrapper}>
+                  <input
+                    type="color"
+                    name="badge_color"
+                    value={form.badge_color}
+                    onChange={handleChange}
+                    style={styles.colorInput}
+                  />
+                  <span style={styles.colorValue}>{form.badge_color}</span>
+                </div>
+              </div>
+
+              <div style={styles.fullWidth}>
+                <label style={styles.label}>Badge Shape</label>
+                <select
+                  name="badge_shape"
+                  value={form.badge_shape}
+                  onChange={handleChange}
+                  style={styles.select}
+                >
+                  <option value="">Random (Dynamic)</option>
+                  <option value="circle">Circle</option>
+                  <option value="square">Square</option>
+                  <option value="hexagon">Hexagon</option>
+                </select>
+              </div>
+
+              <div style={styles.fullWidth}>
+                <label style={styles.label}>Tesco Tag (Mandatory for Tesco/Pinterest)</label>
+                <select
+                  name="tesco_tag"
+                  value={form.tesco_tag}
+                  onChange={handleChange}
+                  style={styles.select}
+                >
+                  <option value="">None</option>
+                  <option value="Only at Tesco">Only at Tesco</option>
+                  <option value="Available at Tesco">Available at Tesco</option>
+                  <option value="Selected stores. While stocks last.">Selected stores. While stocks last.</option>
+                </select>
+              </div>
+
+              <div style={styles.fullWidth}>
+                <label style={styles.label}>Value Tile</label>
+                <select name="value_tile_type" value={form.value_tile_type} onChange={handleChange} style={styles.select}>
+                  <option value="">None</option>
+                  <option value="New">New</option>
+                  <option value="White Value Tile">White Value Tile</option>
+                  <option value="Clubcard Value Tile">Clubcard Value Tile</option>
+                </select>
+              </div>
+
+              {form.value_tile_type === "Clubcard Value Tile" && (
+                <div style={{ ...styles.fullWidth, padding: '12px', background: '#FFFDE7', borderRadius: '8px', border: '1px solid #FFD600', marginBottom: '20px' }}>
+                  <div style={{ color: '#00539F', fontWeight: 'bold', marginBottom: '8px', fontSize: '14px' }}>Clubcard Details</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '10px' }}>
+                    <div>
+                      <label style={{ fontSize: '12px', color: '#666' }}>Clubcard Price</label>
+                      <input name="clubcard_price" placeholder="£3.50" value={form.clubcard_price} onChange={handleChange} style={{ ...styles.input, width: '100%' }} />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '12px', color: '#666' }}>Regular Price</label>
+                      <input name="regular_price" placeholder="£5.00" value={form.regular_price} onChange={handleChange} style={{ ...styles.input, width: '100%' }} />
+                    </div>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '12px', color: '#666' }}>End Date (Strictly DD/MM)</label>
+                    <input name="clubcard_date" placeholder="DD/MM" value={form.clubcard_date} onChange={handleChange} style={{ ...styles.input, width: '100%' }} />
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#E65100', marginTop: '8px', padding: '4px', background: 'rgba(230, 81, 0, 0.1)', borderRadius: '4px' }}>
+                    <strong>Warning:</strong> Mandatory disclaimer ending in <b>{form.clubcard_date || 'DD/MM'}</b> will be applied. No CTAs permitted.
+                  </div>
                 </div>
               )}
-            </div>
 
-            <div>
-              <label style={styles.label}>Logo Image</label>
-              <input type="file" onChange={(e) => setLogo(e.target.files[0])} style={styles.fileInput} />
-            </div>
-
-            <div style={styles.fullWidth}>
-              <button style={styles.button} onClick={() => generate()}>
-                {loading ? <div className="spinner" style={{ width: '20px', height: '20px', borderTopColor: '#fff' }}></div> : "Generate Creative"}
-              </button>
+              <div style={styles.fullWidth}>
+                <button style={styles.button} onClick={() => generate()}>
+                  {loading ? <div className="spinner" style={{ width: '20px', height: '20px', borderTopColor: '#fff' }}></div> : "Generate Creative"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -370,6 +406,18 @@ export default function Chat() {
               </div>
             )}
 
+            {/* Warnings Feedback */}
+            {images.validation && images.validation.warnings && images.validation.warnings.length > 0 && (
+              <div style={{ ...styles.fullWidth, padding: '16px', backgroundColor: '#fffbe6', border: '1px solid #ffe58f', borderRadius: '8px', marginBottom: '20px' }}>
+                <h4 style={{ color: '#d46b08', margin: '0 0 8px 0' }}>Compliance Warnings:</h4>
+                <ul style={{ margin: 0, paddingLeft: '20px', color: '#d46b08' }}>
+                  {images.validation.warnings.map((warn, i) => (
+                    <li key={i}>{warn}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {Object.entries(images)
               .filter(([k]) => k !== 'validation')
               .map(([fmt, data]) => {
@@ -410,6 +458,5 @@ export default function Chat() {
           </div>
         )}
       </div>
-    </>
   );
 }

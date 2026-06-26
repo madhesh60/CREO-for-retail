@@ -35,17 +35,8 @@ function AppContent() {
     <div style={styles.app}>
       <header style={styles.header}>
         <div style={styles.nav}>
-          <span
-            onClick={() => setCurrentRoute('/')}
-            style={{ ...styles.navIcon, cursor: 'pointer' }}
-          >
-            🦙
-          </span>
-          {/* Cleared "Models" link as requested for cleaner UI */}
-          <span onClick={() => setCurrentRoute('/')} style={styles.navLink}>CREO Model</span>
-          <span onClick={() => setCurrentRoute('/AIgen')} style={styles.navLink}>AI Gen</span>
+          <span onClick={() => setCurrentRoute('/')} style={{ ...styles.navLink, fontWeight: 'bold', fontSize: '15px' }}>CREO</span>
           <span onClick={() => setCurrentRoute('/docs')} style={styles.navLink}>Docs</span>
-          <span onClick={() => setCurrentRoute('/cloud')} style={styles.navLink}>Cloud Gallery</span>
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: '16px' }}>
           {user ? (
