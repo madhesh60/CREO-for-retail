@@ -6,14 +6,45 @@ from background_removal import remove_bg
 from compliance_rules import SAFE_ZONES, FONT_CONSTRAINTS, DESIGN_RULES, ALCOHOL_RULES, ALCOHOL_KEYWORDS, LEP_TEMPLATE_RULES, PLATFORM_RULES
 
 # --- ASSETS SETUP ---
+import urllib.request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FONTS_DIR = os.path.join(BASE_DIR, "assets", "fonts")
+os.makedirs(FONTS_DIR, exist_ok=True)
+
+FONT_URLS = {
+    "Montserrat-Bold.ttf": "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-Bold.ttf",
+    "Montserrat-Regular.ttf": "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-Regular.ttf",
+    "Montserrat-SemiBold.ttf": "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-SemiBold.ttf",
+    "PlayfairDisplay-Bold.ttf": "https://raw.githubusercontent.com/stonith404/gradely2/master/assets/fonts/PlayfairDisplay-Bold.ttf"
+}
 
 def load_font(font_name, size):
     path = os.path.join(FONTS_DIR, font_name)
+    if not os.path.exists(path):
+        url = FONT_URLS.get(font_name)
+        if url:
+            try:
+                print(f"[Font Downloader] Downloading {font_name} from {url}...")
+                req = urllib.request.Request(
+                    url, 
+                    headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+                )
+                with urllib.request.urlopen(req) as response:
+                    with open(path, 'wb') as out_file:
+                        out_file.write(response.read())
+                print(f"[Font Downloader] Successfully downloaded {font_name}")
+            except Exception as e:
+                print(f"[Font Downloader] Failed to download {font_name}: {e}")
+                
     try:
         return ImageFont.truetype(path, size)
     except OSError:
+        # Fallback to system fonts before defaulting to bitmap
+        for sys_font in ["arial.ttf", "LiberationSans-Regular.ttf"]:
+            try:
+                return ImageFont.truetype(sys_font, size)
+            except OSError:
+                pass
         return ImageFont.load_default()
 
 def add_shadow(img, offset=(0, 10), blur_radius=15, shadow_color=(0, 0, 0, 80)):
@@ -95,7 +126,8 @@ def compose_creative(bg, products, logo, spec, fmt):
     Implements the clean, high-end design layout from contextImg.png:
     - Background: Minimal, solid-like soft gradient backdrops.
     - Visual Order: Product is visual center, value badge on the left.
-    - Typography: Text is stacked on the right (Landscape) or bottom (Square/Portrait).
+    - Typography: LARGE bold text — headline takes 10-12% of canvas height.
+    - Logo: Prominently visible at top (~18% width).
     """
     W, H = bg.size
     canvas = bg.copy().convert("RGBA")
@@ -123,7 +155,6 @@ def compose_creative(bg, products, logo, spec, fmt):
         text_color = LEP_TEMPLATE_RULES["font_color"]
     else:
         # Check background brightness
-        # Default to corporate Tesco Blue for clean look, fallback to white for dark backgrounds
         try:
             avg_color = canvas.resize((1, 1)).getpixel((0, 0))
             brightness = sum(avg_color[:3]) / 3
@@ -147,8 +178,9 @@ def compose_creative(bg, products, logo, spec, fmt):
     current_top_y = safe_top
     current_bottom_y = H - safe_bottom
 
-    # --- 2. TOP AREA (Logo Only) ---
-    logo_target_w = int(W * 0.10) # Elegant smaller logo
+    # --- 2. TOP AREA (Logo — prominently sized like contextImg) ---
+    # contextImg shows logo at ~18% of canvas width — much larger than before
+    logo_target_w = int(W * 0.18)
     scale_l = logo_target_w / max(1, logo.width)
     logo_h = int(logo.height * scale_l)
     logo_resized = logo.resize((logo_target_w, logo_h), Image.Resampling.LANCZOS)
@@ -157,34 +189,34 @@ def compose_creative(bg, products, logo, spec, fmt):
     logo_y = current_top_y + 10
     canvas.paste(logo_resized, (logo_x, logo_y), logo_resized)
     
-    current_top_y = logo_y + logo_h + 20
+    current_top_y = logo_y + logo_h + 25
 
     # --- 3. DETERMINE SIDEKICK (Value Badge - Left Side of Product) ---
     side_element = None
     side_w, side_h = 0, 0
-    gap = 25
+    gap = 30
     
     if tile_type == "Clubcard Value Tile":
         side_element = "Clubcard"
-        side_w = int(W * 0.22)
+        side_w = int(W * 0.25)
         side_h = side_w # Circular Badge
     elif tile_type == "New":
         side_element = "New"
-        side_w = int(W * 0.18)
+        side_w = int(W * 0.22)
         side_h = side_w # Circular Badge
     elif tile_type == "White Value Tile":
         side_element = "WhiteTile"
-        side_w = int(W * 0.20)
+        side_w = int(W * 0.22)
         side_h = side_w # Circular Badge
     elif spec.get("cta_text") and not is_alcohol: 
         side_element = "CTA"
         cta_txt = (spec.get("cta_text") or "SHOP NOW").upper()
-        est_fs = max(14, int(H * 0.02))
+        est_fs = max(18, int(H * 0.035))
         f_cta = load_font("Montserrat-Bold.ttf", est_fs)
         bbox_c = draw.textbbox((0,0), cta_txt, font=f_cta)
         txt_w = bbox_c[2] - bbox_c[0]
-        side_w = txt_w + 40
-        side_h = int(est_fs * 2.2)
+        side_w = txt_w + 50
+        side_h = int(est_fs * 2.5)
 
     # --- 4. FORMAT-SPECIFIC COMPOSITION ---
     is_landscape = fmt == "landscape_banner"
@@ -200,6 +232,9 @@ def compose_creative(bg, products, logo, spec, fmt):
     font_dw = load_font("Montserrat-Bold.ttf", int(alcohol_h * 0.45))
     
     if is_landscape:
+        # ── LANDSCAPE LAYOUT (1200x628) ──
+        # contextImg reference: Product centered, large text on right
+        
         # A. Bottom details
         if is_alcohol:
             lockup_y = H - safe_bottom - alcohol_h
@@ -207,16 +242,16 @@ def compose_creative(bg, products, logo, spec, fmt):
             draw.text((W * 0.95, lockup_y + alcohol_h//2), "drinkaware.co.uk", anchor="rm", fill=dw_color, font=font_dw)
             current_bottom_y = lockup_y - 15
         
-        # B. Tesco Tag (Bottom Left)
+        # B. Tesco Tag (Bottom Left) — larger readable text
         tesco_tag = spec.get("tesco_tag")
         if tesco_tag and tesco_tag != "None":
-            tag_fs = max(16, int(H * 0.03))
+            tag_fs = max(18, int(H * 0.032))
             font_tag = load_font("Montserrat-Regular.ttf", tag_fs)
             bbox = draw.textbbox((0, 0), tesco_tag, font=font_tag)
             tag_w = bbox[2] - bbox[0]
             tag_h = bbox[3] - bbox[1]
             
-            tag_x = int(W * 0.05)
+            tag_x = int(W * 0.04)
             tag_y = current_bottom_y - tag_h - 10
             tag_box = (tag_x, tag_y, tag_x + tag_w, tag_y + tag_h)
             draw.text((tag_x, tag_y), tesco_tag, fill=text_color, font=font_tag)
@@ -226,28 +261,36 @@ def compose_creative(bg, products, logo, spec, fmt):
         vp_height = vp_bottom - current_top_y
         band_center = current_top_y + (vp_height // 2)
         
-        target_h = int(vp_height * 0.85)
+        target_h = int(vp_height * 0.88)
         calc_pw = int(target_h * p_ratio)
         
-        # Left edge constraint checking (Value tile left of product)
-        safe_margin_x = int(W * 0.05)
-        current_left_edge = (W // 2) - (calc_pw // 2) - (gap + side_w if side_element else 0)
+        # Layout: [Badge] [Product] | [Text Area]
+        # Product+badge in left 55%, text in right 45%
+        safe_margin_x = int(W * 0.04)
+        text_area_pct = 0.40  # 40% of width for text
+        product_area_pct = 1.0 - text_area_pct
         
-        if current_left_edge < safe_margin_x:
-            available_left_width = (W // 2) - safe_margin_x
-            required_left_width = (calc_pw // 2) + (gap + side_w if side_element else 0)
-            scale_factor = available_left_width / required_left_width
-            target_h = int(target_h * scale_factor)
-            calc_pw = int(target_h * p_ratio)
-            if side_element:
-                side_w = int(side_w * scale_factor)
-                side_h = int(side_h * scale_factor)
-                gap = int(gap * scale_factor)
-                
-        # D. Place Product
-        px = (W - calc_pw) // 2
+        product_center_x = int(W * product_area_pct * 0.55)
+        
+        # Constrain product to fit in left region
+        max_product_w = int(W * product_area_pct * 0.50)
+        if calc_pw > max_product_w:
+            calc_pw = max_product_w
+            target_h = int(calc_pw / p_ratio)
+        
+        # If side element, shift product right to make space
+        if side_element:
+            total_group_w = side_w + gap + calc_pw
+            group_start_x = product_center_x - total_group_w // 2
+            if group_start_x < safe_margin_x:
+                group_start_x = safe_margin_x
+            px = group_start_x + side_w + gap
+        else:
+            px = product_center_x - calc_pw // 2
+        
         py = band_center - (target_h // 2)
         
+        # D. Place Product
         product_resized = product.resize((calc_pw, target_h), Image.Resampling.LANCZOS)
         prod_shadow, shadow_offset = add_shadow(product_resized, blur_radius=20, offset=(0, 15))
         canvas.paste(prod_shadow, (px - shadow_offset, py - shadow_offset), prod_shadow)
@@ -259,17 +302,20 @@ def compose_creative(bg, products, logo, spec, fmt):
             sx = px - gap - side_w
             sy = band_center - (side_h // 2)
             
-        # F. Text stack on the RIGHT (Left-aligned)
-        tx = px + calc_pw + gap
+        # F. Text stack on the RIGHT — LARGE, bold, commanding
+        tx = int(W * product_area_pct) + int(W * 0.03)
         tx_max = W - safe_margin_x
         tw = tx_max - tx
         
         headline_text = (spec.get("main_message") or "Headline").upper()
         sub_text = spec.get("sub_message") or ""
         
-        fs_main = max(28, int(H * 0.065))
+        # LARGE headline: 10% of height minimum — matches contextImg proportions
+        fs_main = max(40, int(H * 0.11))
         font_main = load_font("Montserrat-Bold.ttf", fs_main)
-        fs_sub = max(18, int(H * 0.035))
+        
+        # Substantial subhead: 5% of height
+        fs_sub = max(22, int(H * 0.055))
         font_sub = load_font("Montserrat-SemiBold.ttf", fs_sub)
         
         headline_lines = wrap_text_width(headline_text, font_main, tw, draw)
@@ -279,20 +325,20 @@ def compose_creative(bg, products, logo, spec, fmt):
         if tile_type == "Clubcard Value Tile":
             c_date = spec.get("clubcard_date") or "ends date"
             disclaimer = f"Available in selected stores. Clubcard/app required. Ends {c_date}"
-            disc_fs = max(14, int(H * 0.02))
+            disc_fs = max(14, int(H * 0.025))
             font_disc = load_font("Montserrat-Regular.ttf", disc_fs)
             disc_lines = wrap_text_width(disclaimer, font_disc, tw, draw)
             
-        line_h_main = draw.textbbox((0,0), "Hg", font=font_main)[3] - draw.textbbox((0,0), "Hg", font=font_main)[1] + 5
+        line_h_main = draw.textbbox((0,0), "Hg", font=font_main)[3] - draw.textbbox((0,0), "Hg", font=font_main)[1] + 6
         total_h_main = line_h_main * len(headline_lines)
         
-        line_h_sub = draw.textbbox((0,0), "Hg", font=font_sub)[3] - draw.textbbox((0,0), "Hg", font=font_sub)[1] + 4
+        line_h_sub = draw.textbbox((0,0), "Hg", font=font_sub)[3] - draw.textbbox((0,0), "Hg", font=font_sub)[1] + 5
         total_h_sub = line_h_sub * len(sub_lines) if sub_lines else 0
         
         line_h_disc = draw.textbbox((0,0), "Hg", font=font_disc)[3] - draw.textbbox((0,0), "Hg", font=font_disc)[1] + 3 if disc_lines else 0
         total_h_disc = line_h_disc * len(disc_lines) if disc_lines else 0
         
-        total_text_h = total_h_main + (15 if sub_lines else 0) + total_h_sub + (15 if disc_lines else 0) + total_h_disc
+        total_text_h = total_h_main + (20 if sub_lines else 0) + total_h_sub + (20 if disc_lines else 0) + total_h_disc
         
         curr_y = band_center - (total_text_h // 2)
         
@@ -304,7 +350,7 @@ def compose_creative(bg, products, logo, spec, fmt):
             
         # Draw Subhead
         if sub_lines:
-            curr_y += 15
+            curr_y += 20
             subhead_box = (tx, curr_y, tx_max, curr_y + total_h_sub)
             for line in sub_lines:
                 draw.text((tx, curr_y), line, fill=text_color, font=font_sub)
@@ -312,14 +358,16 @@ def compose_creative(bg, products, logo, spec, fmt):
                 
         # Draw Disclaimer
         if disc_lines:
-            curr_y += 15
+            curr_y += 20
             disclaimer_box = (tx, curr_y, tx_max, curr_y + total_h_disc)
             for line in disc_lines:
                 draw.text((tx, curr_y), line, fill=text_color, font=font_disc)
                 curr_y += line_h_disc
 
     else:
-        # Square and Story: Stack text at the bottom, visual elements in center
+        # ── SQUARE & STORY LAYOUT ──
+        # Stack text at the bottom, visual elements in center
+        
         # A. Drinkaware
         if is_alcohol:
             lockup_y = current_bottom_y - alcohol_h
@@ -327,10 +375,10 @@ def compose_creative(bg, products, logo, spec, fmt):
             draw.text((W//2, lockup_y + alcohol_h//2), "drinkaware.co.uk", anchor="mm", fill=dw_color, font=font_dw)
             current_bottom_y = lockup_y - 15
             
-        # B. Tesco Tag
+        # B. Tesco Tag — readable
         tesco_tag = spec.get("tesco_tag")
         if tesco_tag and tesco_tag != "None":
-            tag_fs = max(18, int(H * 0.025))
+            tag_fs = max(20, int(H * 0.028))
             font_tag = load_font("Montserrat-Regular.ttf", tag_fs)
             bbox = draw.textbbox((0, 0), tesco_tag, font=font_tag)
             tag_w = bbox[2] - bbox[0]
@@ -345,7 +393,7 @@ def compose_creative(bg, products, logo, spec, fmt):
         if tile_type == "Clubcard Value Tile":
             c_date = spec.get("clubcard_date") or "ends date"
             disclaimer = f"Available in selected stores. Clubcard/app required. Ends {c_date}"
-            disc_fs = max(14, int(H * 0.018))
+            disc_fs = max(16, int(H * 0.022))
             font_disc = load_font("Montserrat-Regular.ttf", disc_fs)
             bbox_d = draw.textbbox((0, 0), disclaimer, font=font_disc)
             disc_w = bbox_d[2] - bbox_d[0]
@@ -356,13 +404,13 @@ def compose_creative(bg, products, logo, spec, fmt):
             draw.text((W//2, disc_y), disclaimer, anchor="mt", fill=text_color, font=font_disc)
             current_bottom_y = disc_y - 15
             
-        # D. Subhead
+        # D. Subhead — LARGE like contextImg
         sub_text = spec.get("sub_message") or ""
         if sub_text:
-            fs_sub = max(20, int(H * 0.035))
+            fs_sub = max(24, int(H * 0.042))
             font_sub = load_font("Montserrat-SemiBold.ttf", fs_sub)
-            sub_lines = wrap_text_width(sub_text, font_sub, W * 0.9, draw)
-            line_h_sub = draw.textbbox((0,0), "Hg", font=font_sub)[3] - draw.textbbox((0,0), "Hg", font=font_sub)[1] + 4
+            sub_lines = wrap_text_width(sub_text, font_sub, W * 0.88, draw)
+            line_h_sub = draw.textbbox((0,0), "Hg", font=font_sub)[3] - draw.textbbox((0,0), "Hg", font=font_sub)[1] + 5
             total_h_sub = line_h_sub * len(sub_lines)
             
             subhead_y = current_bottom_y - total_h_sub - 10
@@ -371,19 +419,19 @@ def compose_creative(bg, products, logo, spec, fmt):
                 draw.text((W//2, subhead_y + i*line_h_sub), line, anchor="mt", fill=text_color, font=font_sub)
             current_bottom_y = subhead_y - 10
             
-        # E. Headline
+        # E. Headline — LARGE BOLD like contextImg
         headline_text = (spec.get("main_message") or "Headline").upper()
-        fs_main = max(28, int(H * 0.055))
+        fs_main = max(36, int(H * 0.07))
         font_main = load_font("Montserrat-Bold.ttf", fs_main)
-        headline_lines = wrap_text_width(headline_text, font_main, W * 0.9, draw)
-        line_h_main = draw.textbbox((0,0), "Hg", font=font_main)[3] - draw.textbbox((0,0), "Hg", font=font_main)[1] + 5
+        headline_lines = wrap_text_width(headline_text, font_main, W * 0.88, draw)
+        line_h_main = draw.textbbox((0,0), "Hg", font=font_main)[3] - draw.textbbox((0,0), "Hg", font=font_main)[1] + 6
         total_h_main = line_h_main * len(headline_lines)
         
         headline_y = current_bottom_y - total_h_main - 10
         headline_box = (W//2 - W*0.45, headline_y, W//2 + W*0.45, headline_y + total_h_main)
         for i, line in enumerate(headline_lines):
             draw.text((W//2, headline_y + i*line_h_main), line, anchor="mt", fill=text_color, font=font_main)
-        current_bottom_y = headline_y - 20
+        current_bottom_y = headline_y - 25
         
         # F. Visual band sizing
         vp_bottom = current_bottom_y
@@ -391,7 +439,7 @@ def compose_creative(bg, products, logo, spec, fmt):
         if vp_height < 50: vp_height = 50
         band_center = current_top_y + (vp_height // 2)
         
-        target_h = int(vp_height * 0.85)
+        target_h = int(vp_height * 0.88)
         calc_pw = int(target_h * p_ratio)
         
         # Left edge constraint checking (Value tile left of product)
@@ -449,19 +497,19 @@ def compose_creative(bg, products, logo, spec, fmt):
             draw.ellipse([cc_x, cc_y, cc_x+cc_w, cc_y+cc_h], fill=gold_bg, outline=gold_border, width=3)
             
             if side_element == "New":
-                f_text = load_font("Montserrat-Bold.ttf", int(cc_h * 0.25))
+                f_text = load_font("Montserrat-Bold.ttf", int(cc_h * 0.28))
                 draw.text((cc_x + cc_w//2, cc_y + cc_h//2), "NEW", anchor="mm", fill=text_color_badge, font=f_text)
             elif side_element == "Clubcard":
-                f_top = load_font("Montserrat-Bold.ttf", int(cc_h * 0.13))
+                f_top = load_font("Montserrat-Bold.ttf", int(cc_h * 0.15))
                 draw.text((cc_x + cc_w//2, cc_y + cc_h*0.3), "CLUBCARD", anchor="mm", fill=text_color_badge, font=f_top)
                 price = spec.get("clubcard_price") or "£0.00"
-                f_price = load_font("Montserrat-Bold.ttf", int(cc_h * 0.32))
+                f_price = load_font("Montserrat-Bold.ttf", int(cc_h * 0.35))
                 draw.text((cc_x + cc_w//2, cc_y + cc_h*0.55), price, anchor="mm", fill=text_color_badge, font=f_price)
-                f_bot = load_font("Montserrat-Bold.ttf", int(cc_h * 0.12))
+                f_bot = load_font("Montserrat-Bold.ttf", int(cc_h * 0.13))
                 draw.text((cc_x + cc_w//2, cc_y + cc_h*0.78), "PRICE", anchor="mm", fill=text_color_badge, font=f_bot)
             elif side_element == "WhiteTile":
                 price_text = spec.get("value_tile_text") or "£0.00"
-                f_price = load_font("Montserrat-Bold.ttf", int(cc_h * 0.30))
+                f_price = load_font("Montserrat-Bold.ttf", int(cc_h * 0.32))
                 draw.text((cc_x + cc_w//2, cc_y + cc_h//2), price_text, anchor="mm", fill=text_color_badge, font=f_price)
 
     # --- 6. METADATA RETURN FOR AUTO-VALIDATION ---
