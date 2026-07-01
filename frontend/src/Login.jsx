@@ -3,55 +3,78 @@ import { useAuth } from './AuthContext';
 import styles from './styles';
 
 export default function Login({ navigate }) {
-    const { login } = useAuth();
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [error, setError] = useState('');
+  const { login } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
 
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-        setError('');
-        try {
-            await login(email, password);
-            navigate('/');
-        } catch (err) {
-            setError(err.message);
-        }
-    };
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await login(email, password);
+      navigate('/');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    return (
-        <div style={styles.page}>
-            <div style={{ ...styles.panel, maxWidth: '480px' }}>
-                <h2 style={styles.cardTitle}>Sign In</h2>
-                {error && <p style={{ color: '#e53e3e', marginBottom: '16px' }}>{error}</p>}
-                <form onSubmit={handleSubmit}>
-                    <label style={styles.label}>Email</label>
-                    <input
-                        style={styles.input}
-                        type="email"
-                        placeholder="name@example.com"
-                        value={email}
-                        onChange={e => setEmail(e.target.value)}
-                        required
-                    />
-                    <label style={styles.label}>Password</label>
-                    <input
-                        style={styles.input}
-                        type="password"
-                        placeholder="Min. 8 characters"
-                        value={password}
-                        onChange={e => setPassword(e.target.value)}
-                        required
-                    />
-                    <button style={styles.button}>Sign In</button>
-                </form>
-                <p
-                    style={{ marginTop: '24px', cursor: 'pointer', color: '#667eea', textAlign: 'center' }}
-                    onClick={() => navigate('/register')}
-                >
-                    Don't have an account? Create one
-                </p>
-            </div>
-        </div>
-    );
+  return (
+    <div style={{ minHeight: 'calc(100vh - 65px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 20px' }}>
+      <div style={{ width: '100%', maxWidth: '400px' }}>
+        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '36px', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', marginBottom: '8px' }}>Sign In</h1>
+        <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '40px' }}>Access your CREO workspace</p>
+
+        {error && (
+          <div style={{ padding: '12px 16px', background: 'var(--error-bg)', border: '1px solid #FECACA', borderRadius: '6px', fontSize: '13px', color: 'var(--error)', marginBottom: '24px' }}>
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          <div>
+            <label style={styles.label}>Email</label>
+            <input
+              id="login-email"
+              style={styles.input}
+              type="email"
+              placeholder="name@example.com"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label style={styles.label}>Password</label>
+            <input
+              id="login-password"
+              style={styles.input}
+              type="password"
+              placeholder="Min. 8 characters"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              required
+            />
+          </div>
+          <button id="login-submit" style={styles.button} type="submit" disabled={loading}>
+            {loading ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
+
+        <p
+          style={{ marginTop: '24px', fontSize: '14px', color: 'var(--text-muted)', textAlign: 'center', cursor: 'pointer' }}
+          onClick={() => navigate('/register')}
+        >
+          No account?{' '}
+          <span style={{ color: 'var(--text-primary)', fontWeight: 600, borderBottom: '1px solid var(--text-primary)' }}>
+            Create one
+          </span>
+        </p>
+      </div>
+    </div>
+  );
 }

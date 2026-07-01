@@ -8,9 +8,7 @@ export default function Cloud() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (token) {
-      fetchImages();
-    }
+    if (token) fetchImages();
   }, [token]);
 
   const fetchImages = async () => {
@@ -19,10 +17,7 @@ export default function Cloud() {
       const res = await fetch("http://127.0.0.1:8000/cloud-images", {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.ok) {
-        const data = await res.json();
-        setImages(data);
-      }
+      if (res.ok) setImages(await res.json());
     } catch (e) {
       console.error(e);
     } finally {
@@ -32,118 +27,108 @@ export default function Cloud() {
 
   if (!user) {
     return (
-      <div style={styles.page}>
-        <h1 style={styles.pageTitle}>Cloud Gallery</h1>
-        <p style={{ ...styles.pageContent, textAlign: 'center' }}>Please sign in to view your Cloud Gallery.</p>
+      <div style={{ minHeight: 'calc(100vh - 65px)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ textAlign: 'center' }}>
+          <p style={{ fontSize: '28px', fontWeight: 800, marginBottom: '8px', letterSpacing: '-0.02em' }}>Cloud Gallery</p>
+          <p style={{ fontSize: '14px', color: 'var(--text-muted)' }}>Sign in to view your saved campaigns.</p>
+        </div>
       </div>
-    )
+    );
   }
 
-  // Group images by batch_id
   const batchedImages = images.reduce((acc, img) => {
-    // Fallback if batch_id not present (legacy images)
     const batchId = img.batch_id || 'legacy';
     if (!acc[batchId]) {
-      acc[batchId] = {
-        color: img.color,
-        timestamp: img.created_at || 'Older',
-        items: []
-      };
+      acc[batchId] = { color: img.color, timestamp: img.created_at || '', items: [] };
     }
     acc[batchId].items.push(img);
     return acc;
   }, {});
 
-  // Sort batches by creation? (Assuming backend sort, or reverse keys)
   const sortedBatches = Object.entries(batchedImages).reverse();
 
   return (
-    <div style={styles.page}>
-      <h1 style={styles.pageTitle}>Cloud Gallery</h1>
-      <p style={styles.pageContent}>Your generated campaigns, organized by session.</p>
+    <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '60px 40px' }}>
+      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '40px', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', marginBottom: '6px' }}>Cloud Gallery</h1>
+      <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '48px' }}>
+        Your generated campaigns, organised by session.
+      </p>
 
       {loading ? (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: '40px' }}>
-          <div className="spinner"></div>
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '80px' }}>
+          <div className="spinner" style={{ width: '24px', height: '24px', border: '2px solid var(--border)', borderTop: '2px solid var(--text-primary)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '40px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
           {sortedBatches.map(([batchId, group]) => (
-            <div key={batchId} style={{
-              border: '1px solid #eaeaea',
-              borderRadius: '12px',
-              padding: '24px',
-              background: '#fafafa'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '20px', gap: '12px' }}>
-                <div style={{
-                  width: '32px', height: '32px',
-                  borderRadius: '50%',
-                  backgroundColor: group.color,
-                  border: '2px solid #fff',
-                  boxShadow: '0 2px 5px rgba(0,0,0,0.1)'
-                }}></div>
-                <h2 style={{ fontSize: '1.2rem', margin: 0, color: '#333' }}>
-                  Campaign Set <span style={{ fontWeight: 'normal', color: '#777', fontSize: '0.9rem' }}>({group.color})</span>
-                </h2>
+            <div key={batchId}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px', paddingBottom: '12px', borderBottom: '1px solid var(--border)' }}>
+                <div style={{ width: '14px', height: '14px', borderRadius: '50%', backgroundColor: group.color, border: '1px solid var(--border)' }} />
+                <p style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', fontWeight: 600, fontStyle: 'italic', color: 'var(--text-primary)', margin: 0 }}>
+                  Campaign {group.color}
+                </p>
+                {group.timestamp && (
+                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>{group.timestamp}</p>
+                )}
               </div>
 
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
-                gap: '20px',
-                alignItems: 'start'
-              }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '20px' }}>
                 {group.items.map((img) => {
-                  // Handle legacy format (img.url) vs new format (img.urls)
-                  // img.urls = { png: "...", jpg: "..." }
                   const displayUrl = img.urls ? (img.urls.png || img.urls.jpg) : img.url;
-
                   return (
-                    <div key={img._id} style={{ ...styles.card, margin: 0 }}>
-                      <h3 style={styles.cardTitle}>{img.format}</h3>
-                      <img src={displayUrl} style={{ ...styles.image, height: 'auto', maxHeight: '300px', objectFit: 'contain' }} alt="Generated Creative" />
-
-                      <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '10px' }}>
-                        {img.urls && img.urls.png ? (
-                          <a href={img.urls.png} download={`${batchId}_${img.format}.png`} style={{ color: '#0070f3', fontSize: '12px', textDecoration: 'none', border: '1px solid #ccc', padding: '4px 8px', borderRadius: '4px', display: 'flex', alignItems: 'center' }}>PNG</a>
+                    <div key={img._id} style={styles.card}>
+                      <p style={styles.cardTitle}>{img.format}</p>
+                      <img
+                        src={displayUrl}
+                        style={{ ...styles.image, maxHeight: '260px', objectFit: 'contain' }}
+                        alt="Generated Creative"
+                      />
+                      <div style={{ display: 'flex', gap: '8px', marginTop: '14px', flexWrap: 'wrap' }}>
+                        {img.urls?.png ? (
+                          <a href={img.urls.png} download={`${batchId}_${img.format}.png`} style={{ fontSize: '12px', color: 'var(--text-secondary)', border: '1px solid var(--border)', padding: '5px 14px', borderRadius: '100px', fontWeight: 500 }}>
+                            PNG
+                          </a>
                         ) : (
-                          <a href={displayUrl} download={`${batchId}_${img.format}.png`} style={{ color: '#0070f3', fontSize: '12px', textDecoration: 'none', border: '1px solid #ccc', padding: '4px 8px', borderRadius: '4px', display: 'flex', alignItems: 'center' }}>PNG</a>
+                          <a href={displayUrl} download={`${batchId}_${img.format}.png`} style={{ fontSize: '12px', color: 'var(--text-secondary)', border: '1px solid var(--border)', padding: '5px 14px', borderRadius: '100px', fontWeight: 500 }}>
+                            PNG
+                          </a>
                         )}
-
-                        {img.urls && img.urls.jpg && (
-                          <a href={img.urls.jpg} download={`${batchId}_${img.format}.jpg`} style={{ color: '#0070f3', fontSize: '12px', textDecoration: 'none', border: '1px solid #ccc', padding: '4px 8px', borderRadius: '4px', display: 'flex', alignItems: 'center' }}>JPG</a>
+                        {img.urls?.jpg && (
+                          <a href={img.urls.jpg} download={`${batchId}_${img.format}.jpg`} style={{ fontSize: '12px', color: 'var(--text-secondary)', border: '1px solid var(--border)', padding: '5px 14px', borderRadius: '100px', fontWeight: 500 }}>
+                            JPG
+                          </a>
                         )}
-
                         <button
                           onClick={async () => {
                             const url = img.urls?.png || displayUrl;
-                            if(!url) return;
+                            if (!url) return;
                             try {
                               const blob = await (await fetch(url)).blob();
                               const file = new File([blob], `${img.format}.png`, { type: blob.type });
-                              if(navigator.canShare?.({ files: [file] })) {
-                                navigator.share({ files: [file], title: 'Creative', text: 'Check this out!' });
+                              if (navigator.canShare?.({ files: [file] })) {
+                                navigator.share({ files: [file], title: 'Creative' });
                               } else {
-                                alert("Sharing not supported. Please download.");
+                                alert("Sharing not supported on this device.");
                               }
-                            } catch(e) { console.error(e); }
+                            } catch (e) { console.error(e); }
                           }}
-                          style={{
-                            color: '#0070f3', fontSize: '12px', background: 'white',
-                            border: '1px solid #ccc', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px'
-                          }}
+                          style={{ fontSize: '12px', color: 'var(--text-secondary)', border: '1px solid var(--border)', padding: '5px 14px', borderRadius: '100px', fontWeight: 500, background: 'transparent', cursor: 'pointer' }}
                         >
                           Share
                         </button>
                       </div>
                     </div>
-                  )
+                  );
                 })}
               </div>
             </div>
           ))}
-          {images.length === 0 && <p style={{ textAlign: 'center', color: '#666' }}>No campaigns found. Start creating!</p>}
+
+          {images.length === 0 && (
+            <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '60px 0', fontSize: '14px' }}>
+              No campaigns found. Start creating.
+            </p>
+          )}
         </div>
       )}
     </div>

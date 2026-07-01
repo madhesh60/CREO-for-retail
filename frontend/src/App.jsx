@@ -14,41 +14,62 @@ function AppContent() {
 
   const renderPage = () => {
     switch (currentRoute) {
-      case '/':
-        return <Chat />;
-      case '/AIgen':
-        return <AIgen />; 
-      case '/docs':
-        return <Docs />;
-      case '/cloud':
-        return <Cloud />;
-      case '/login':
-        return <Login navigate={setCurrentRoute} />;
-      case '/register':
-        return <Register navigate={setCurrentRoute} />;
-      default:
-        return <Chat />;
+      case '/':        return <Chat navigate={setCurrentRoute} />;
+      case '/AIgen':   return <AIgen />;
+      case '/docs':    return <Docs />;
+      case '/cloud':   return <Cloud />;
+      case '/login':   return <Login navigate={setCurrentRoute} />;
+      case '/register':return <Register navigate={setCurrentRoute} />;
+      default:         return <Chat navigate={setCurrentRoute} />;
     }
   };
+
+  const link = (route) => ({
+    ...styles.navLink,
+    ...(currentRoute === route ? styles.navLinkActive : {}),
+  });
 
   return (
     <div style={styles.app}>
       <header style={styles.header}>
-        <div style={styles.nav}>
-          <span onClick={() => setCurrentRoute('/')} style={{ ...styles.navLink, fontWeight: 'bold', fontSize: '15px' }}>CREO</span>
-          <span onClick={() => setCurrentRoute('/docs')} style={styles.navLink}>Docs</span>
-        </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: '16px' }}>
+        <span
+          id="nav-brand"
+          onClick={() => setCurrentRoute('/')}
+          style={styles.navBrand}
+        >
+          CREO
+        </span>
+
+        <nav style={styles.nav}>
+          <span id="nav-workspace" onClick={() => setCurrentRoute('/')} style={link('/')}>Workspace</span>
+          <span id="nav-docs" onClick={() => setCurrentRoute('/docs')} style={link('/docs')}>Docs</span>
+          <span id="nav-cloud" onClick={() => setCurrentRoute('/cloud')} style={link('/cloud')}>Cloud Gallery</span>
+        </nav>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
           {user ? (
             <>
-              <span style={{ ...styles.navLink, fontWeight: 'bold' }}>{user.email}</span>
-              <span onClick={logout} style={styles.navLink}>Logout</span>
+              <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{user.email}</span>
+              <button
+                id="nav-logout"
+                onClick={logout}
+                style={{ ...styles.navCta, background: 'transparent', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
+              >
+                Sign Out
+              </button>
             </>
           ) : (
-            <span onClick={() => setCurrentRoute('/login')} style={styles.navLink}>Sign In</span>
+            <button
+              id="nav-signin"
+              onClick={() => setCurrentRoute('/login')}
+              style={styles.navCta}
+            >
+              Sign In
+            </button>
           )}
         </div>
       </header>
+
       <main>
         {renderPage()}
       </main>

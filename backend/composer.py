@@ -76,12 +76,18 @@ def compose_creative(bg, products, logo, spec, fmt):
     canvas = bg.copy()
     draw = ImageDraw.Draw(canvas)
     
+    # Initialize text boxes for contrast checker
+    headline_box = None
+    subhead_box = None
+    tag_box = None
+    disclaimer_box = None
+    
     # Input normalization
     if isinstance(products, Image.Image):
         products = [products]
     
     # --- 0. CONTEXT & PRE-GENERATION ---
-    full_text = f"{spec.get('main_message', '')} {spec.get('sub_message', '')}".lower()
+    full_text = f"{spec.get('main_message') or ''} {spec.get('sub_message') or ''}".lower()
     # Alcohol check: Explicit flag OR Keyword detection
     is_alcohol = spec.get("is_alcohol", False) or any(k in full_text for k in ALCOHOL_KEYWORDS)
     is_LEP = spec.get("template") == "LEP"
@@ -150,11 +156,13 @@ def compose_creative(bg, products, logo, spec, fmt):
         font_tag = load_font("Montserrat-Regular.ttf", tag_fs)
         
         bbox = draw.textbbox((0, 0), tesco_tag, font=font_tag)
+        tag_w = bbox[2] - bbox[0]
         tag_h = bbox[3] - bbox[1] + 10
         
         tag_y = current_bottom_y - tag_h
         current_bottom_y = tag_y - 10
         
+        tag_box = (W//2 - tag_w//2, tag_y, W//2 + tag_w//2, tag_y + tag_h)
         draw.text((W//2, tag_y), tesco_tag, anchor="mt", fill=text_color, font=font_tag)
 
     # C. Clubcard Disclaimer
@@ -169,11 +177,13 @@ def compose_creative(bg, products, logo, spec, fmt):
          font_disc = load_font("Montserrat-Regular.ttf", disc_fs)
          
          bbox_d = draw.textbbox((0, 0), disclaimer, font=font_disc)
+         disc_w = bbox_d[2] - bbox_d[0]
          disc_h = bbox_d[3] - bbox_d[1] + 5
          
          disc_y = current_bottom_y - disc_h
          current_bottom_y = disc_y - 15
          
+         disclaimer_box = (W//2 - disc_w//2, disc_y, W//2 + disc_w//2, disc_y + disc_h)
          draw.text((W//2, disc_y), disclaimer, anchor="mt", fill=text_color, font=font_disc)
 
     # --- 4. TOP STACK (Downwards) ---
@@ -192,22 +202,30 @@ def compose_creative(bg, products, logo, spec, fmt):
     current_top_y = logo_y + logo_h + 30 
 
     # B. Headline
-    headline_text = spec.get("main_message", "Headline").upper()
+    headline_text = (spec.get("main_message") or "Headline").upper()
     fs_main = int(H * 0.045)
     font_main = load_font("PlayfairDisplay-Bold.ttf", fs_main)
     
-    draw.text((W//2, current_top_y), headline_text, anchor="mt", fill=text_color, font=font_main)
     bbox_h = draw.textbbox((0, 0), headline_text, font=font_main)
-    current_top_y += (bbox_h[3] - bbox_h[1]) + 20
+    h_w = bbox_h[2] - bbox_h[0]
+    h_h = bbox_h[3] - bbox_h[1]
+    
+    headline_box = (W//2 - h_w//2, current_top_y, W//2 + h_w//2, current_top_y + h_h)
+    draw.text((W//2, current_top_y), headline_text, anchor="mt", fill=text_color, font=font_main)
+    current_top_y += h_h + 20
 
     # C. Subhead
-    sub_text = spec.get("sub_message", "")
+    sub_text = spec.get("sub_message") or ""
     if sub_text:
         fs_sub = int(H * 0.025)
         font_sub = load_font("Montserrat-SemiBold.ttf", fs_sub)
-        draw.text((W//2, current_top_y), sub_text, anchor="mt", fill=text_color, font=font_sub)
         bbox_s = draw.textbbox((0, 0), sub_text, font=font_sub)
-        current_top_y += (bbox_s[3] - bbox_s[1]) + 40 
+        s_w = bbox_s[2] - bbox_s[0]
+        s_h = bbox_s[3] - bbox_s[1]
+        
+        subhead_box = (W//2 - s_w//2, current_top_y, W//2 + s_w//2, current_top_y + s_h)
+        draw.text((W//2, current_top_y), sub_text, anchor="mt", fill=text_color, font=font_sub)
+        current_top_y += s_h + 40 
 
     # --- 5. CENTER CONTENT (Strict Product Centering + Sidekick) ---
     # Create the Combined Product Group FIRST
@@ -226,10 +244,18 @@ def compose_creative(bg, products, logo, spec, fmt):
         # Dimensions for Clubcard (Reduce to ~26% W as requested, maintaining aspect)
         side_w = int(W * 0.26)
         side_h = int(side_w * 0.75)
+    elif tile_type == "New":
+        side_element = "New"
+        side_w = int(W * 0.22)
+        side_h = int(side_w * 0.5)
+    elif tile_type == "White Value Tile":
+        side_element = "WhiteTile"
+        side_w = int(W * 0.24)
+        side_h = int(side_w * 0.6)
     elif spec.get("cta_text") and not is_alcohol: 
         # Render CTA if text exists (and not overridden by Clubcard)
         side_element = "CTA"
-        cta_txt = spec.get("cta_text", "SHOP NOW").upper()
+        cta_txt = (spec.get("cta_text") or "SHOP NOW").upper()
         # Estimate dimensions
         est_fs = int(H * 0.02)
         if est_fs < 14: est_fs = 14
@@ -329,8 +355,51 @@ def compose_creative(bg, products, logo, spec, fmt):
              f_ccl = load_font("Montserrat-Bold.ttf", int(cc_h * 0.18))
              draw.text((cc_x + cc_w//2, cc_y + 15), "Clubcard Price", anchor="mt", fill=cc_blue, font=f_ccl)
              
-             price = spec.get("clubcard_price", "£0.00")
+             price = spec.get("clubcard_price") or "£0.00"
              f_ccp = load_font("Montserrat-Bold.ttf", int(cc_h * 0.42))
              draw.text((cc_x + cc_w//2, cc_y + cc_h//2 + 5), price, anchor="mm", fill=cc_blue, font=f_ccp)
 
-    return canvas
+        elif side_element == "New":
+             new_w, new_h = side_w, side_h
+             new_x, new_y = sx, sy
+             red_color = "#E53935"
+             
+             # Shadow
+             draw.rectangle([new_x+5, new_y+5, new_x+new_w+5, new_y+new_h+5], fill="rgba(0,0,0,50)")
+             draw.rectangle([new_x, new_y, new_x+new_w, new_y+new_h], fill=red_color)
+             
+             f_new = load_font("Montserrat-Bold.ttf", int(new_h * 0.45))
+             draw.text((new_x + new_w//2, new_y + new_h//2), "NEW", anchor="mm", fill="white", font=f_new)
+
+        elif side_element == "WhiteTile":
+             wt_w, wt_h = side_w, side_h
+             wt_x, wt_y = sx, sy
+             
+             # Shadow
+             draw.rectangle([wt_x+5, wt_y+5, wt_x+wt_w+5, wt_y+wt_h+5], fill="rgba(0,0,0,50)")
+             draw.rectangle([wt_x, wt_y, wt_x+wt_w, wt_y+wt_h], fill="white")
+             border_color = "#00539F"
+             draw.rectangle([wt_x, wt_y, wt_x+wt_w, wt_y+wt_h], outline=border_color, width=3)
+             
+             price_text = spec.get("value_tile_text") or "£0.00"
+             f_wt = load_font("Montserrat-Bold.ttf", int(wt_h * 0.4))
+             draw.text((wt_x + wt_w//2, wt_y + wt_h//2), price_text, anchor="mm", fill=border_color, font=f_wt)
+
+    tile_template = None
+    if side_element and side_element in ["Clubcard", "New", "WhiteTile"]:
+        tile_template = canvas.crop((sx, sy, sx + side_w, sy + side_h))
+
+    layout_meta = {
+        "tile_box": (sx, sy, sx + side_w, sy + side_h) if (side_element and side_element in ["Clubcard", "New", "WhiteTile"]) else None,
+        "product_box": (px, py, px + calc_pw, py + target_h),
+        "logo_box": (logo_x, logo_y, logo_x + logo_target_w, logo_y + logo_h),
+        "tile_template": tile_template,
+        "text_boxes": {
+            "headline": headline_box,
+            "subhead": subhead_box,
+            "tesco_tag": tag_box,
+            "clubcard_disclaimer": disclaimer_box
+        }
+    }
+
+    return canvas, layout_meta

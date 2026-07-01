@@ -1,0 +1,153 @@
+name: CD Pipeline - Kubernetes
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment Environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+
+env:
+  KUBERNETES_VERSION: '1.28'
+  HELM_VERSION: '3.13'
+
+jobs:
+  deploy-staging:
+    name: Deploy to Staging
+    if: github.ref == 'refs/heads/main' || github.event.inputs.environment == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubectl
+        run: |
+          echo "${{ secrets.KUBE_CONFIG_STAGING }}" | base64 -d > kubeconfig
+          echo "KUBECONFIG=$(pwd)/kubeconfig" >> $GITHUB_ENV
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy to Staging
+        run: |
+          kubectl apply -f k8s/mongo.yaml
+          kubectl apply -f k8s/backend.yaml
+          kubectl apply -f k8s/frontend.yaml
+
+      - name: Wait for deployment
+        run: |
+          kubectl rollout status deployment/backend --timeout=300s
+          kubectl rollout status deployment/frontend --timeout=300s
+
+      - name: Verify deployment
+        run: |
+          kubectl get pods
+          kubectl get services
+
+  deploy-production:
+    name: Deploy to Production
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubectl
+        run: |
+          echo "${{ secrets.KUBE_CONFIG_PRODUCTION }}" | base64 -d > kubeconfig
+          echo "KUBECONFIG=$(pwd)/kubeconfig" >> $GITHUB_ENV
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create backup before deployment
+        run: |
+          kubectl get deployment backend -o yaml > backup-backend.yaml || true
+          kubectl get deployment frontend -o yaml > backup-frontend.yaml || true
+
+      - name: Deploy to Production
+        run: |
+          kubectl apply -f k8s/mongo.yaml
+          kubectl apply -f k8s/backend.yaml
+          kubectl apply -f k8s/frontend.yaml
+
+      - name: Wait for deployment
+        run: |
+          kubectl rollout status deployment/backend --timeout=600s
+          kubectl rollout status deployment/frontend --timeout=300s
+
+      - name: Verify deployment
+        run: |
+          kubectl get pods
+          kubectl get services
+
+      - name: Run smoke tests
+        run: |
+          API_URL=$(kubectl get service backend -o jsonpath='{.spec.clusterIP}:8000')
+          curl -f "http://$API_URL/health" || exit 1
+
+  monitor-deployment:
+    name: Monitor Deployment
+    needs: [deploy-staging, deploy-production]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubectl
+        run: |
+          echo "${{ secrets.KUBE_CONFIG_STAGING }}" | base64 -d > kubeconfig
+          echo "KUBECONFIG=$(pwd)/kubeconfig" >> $GITHUB_ENV
+
+      - name: Check pod status
+        run: |
+          echo "## Deployment Status" >> $GITHUB_STEP_SUMMARY
+          kubectl get pods -o wide >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Service Status" >> $GITHUB_STEP_SUMMARY
+          kubectl get services >> $GITHUB_STEP_SUMMARY
+
+      - name: Check recent logs
+        if: failure()
+        run: |
+          echo "## Recent Backend Logs" >> $GITHUB_STEP_SUMMARY
+          kubectl logs -l app=backend --tail=50 >> $GITHUB_STEP_SUMMARY

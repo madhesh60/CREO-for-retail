@@ -25,13 +25,13 @@ def validate_spec(spec):
         # Strict Content Locking
         if tile_type == "New":
             # Must be empty or "New"
-            txt = spec.get("value_tile_text", "").strip()
+            txt = (spec.get("value_tile_text") or "").strip()
             if txt and txt.lower() != "new":
                 errors.append(f"[{ERROR_CODES['TILE_CONSTRAINT']}] 'New' tile is locked. No custom text allowed.")
 
         elif tile_type == "White Value Tile":
             # Must contain price-like digits
-            txt = spec.get("value_tile_text", "")
+            txt = spec.get("value_tile_text") or ""
             if not any(c.isdigit() for c in txt):
                  errors.append(f"[{ERROR_CODES['TILE_CONSTRAINT']}] White Value Tile must contain a price.")
             
@@ -193,13 +193,19 @@ def validate_image_content(image_obj):
                      "message": f"[{ERROR_CODES['PEOPLE_DETECTED']}] Human detected in image. Compliance confirmation required."
                  }
             
-             # 2. Alcohol/Bottle Detection
-             if detect_bottles(img):
+             # 2. CNN Product Classification
+             from classify_packshot import classify_packshot_image
+             class_res = classify_packshot_image(img)
+             
+             if class_res["requires_drinkaware"]:
                  return {
                      "valid": False,
                      "requires_compliance": True,
                      "type": "alcohol",
-                     "message": f"[{ERROR_CODES['ALCOHOL_LOCKUP']}] Alcohol product visual detected. Mandatory Drinkaware compliance required."
+                     "message": f"[{ERROR_CODES['ALCOHOL_LOCKUP']}] Alcohol product visual detected ({class_res['category']}, {class_res['confidence']}% confidence). Mandatory Drinkaware compliance required.",
+                     "category": class_res["category"],
+                     "confidence": class_res["confidence"],
+                     "all_scores": class_res["all_scores"]
                  }
 
              if warning_msg:
@@ -207,14 +213,24 @@ def validate_image_content(image_obj):
                      "valid": True,
                      "warning": True,
                      "type": "packshot_off_center",
-                     "message": warning_msg
+                     "message": warning_msg,
+                     "category": class_res["category"],
+                     "confidence": class_res["confidence"],
+                     "all_scores": class_res["all_scores"]
                  }
 
     except Exception as e:
         print(f"Image validation error: {e}")
         pass
 
-    return {"valid": True, "requires_confirmation": False, "requires_compliance": False}
+    return {
+         "valid": True,
+         "requires_confirmation": False,
+         "requires_compliance": False,
+         "category": class_res["category"] if 'class_res' in locals() else "unknown",
+         "confidence": class_res["confidence"] if 'class_res' in locals() else 0.0,
+         "all_scores": class_res["all_scores"] if 'class_res' in locals() else {}
+     }
 
 def detect_bottles(img):
     """
@@ -376,4 +392,241 @@ def check_safe_zones(img_or_path, format_name, tolerance=0.01, diff_threshold=15
     except Exception as e:
         print(f"Safe zone check error: {e}")
         return {"pass": False, "reason": f"Failed to check safe zones: {str(e)}"}
+
+
+def boxes_overlap(box1, box2):
+    """
+    Returns True if box1 and box2 overlap.
+    Each box is a tuple (x1, y1, x2, y2).
+    """
+    if not box1 or not box2:
+        return False
+    x_overlap = max(0, min(box1[2], box2[2]) - max(box1[0], box2[0]))
+    y_overlap = max(0, min(box1[3], box2[3]) - max(box1[1], box2[1]))
+    return x_overlap > 0 and y_overlap > 0
+
+
+def check_value_tile_overlap(img_cv, template_img, expected_box, product_box, logo_box, tolerance_px=10):
+    """
+    Performs template matching to find the value tile in the final banner.
+    Verifies that the tile is found with a match score >= 0.7.
+    Checks if the detected position is close to the expected position.
+    Checks if it overlaps with the product or logo bounding boxes.
+    """
+    try:
+        # Convert banner to grayscale
+        banner_gray = cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
+        
+        # Convert template_img (PIL Image) to grayscale numpy array
+        template_np = np.array(template_img)
+        if len(template_np.shape) == 3:
+            if template_np.shape[2] == 4:
+                template_cv = cv2.cvtColor(template_np, cv2.COLOR_RGBA2GRAY)
+            else:
+                template_cv = cv2.cvtColor(template_np, cv2.COLOR_RGB2GRAY)
+        else:
+            template_cv = template_np
+            
+        h, w = template_cv.shape
+        
+        # Match template
+        result = cv2.matchTemplate(banner_gray, template_cv, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(result)
+        
+        if max_val < 0.7:
+            return {
+                "pass": False,
+                "reason": f"Value tile not found in banner (match confidence: {max_val:.2f} < 0.70)"
+            }
+            
+        detected_box = (max_loc[0], max_loc[1], max_loc[0] + w, max_loc[1] + h)
+        
+        # Check expected position
+        exp_x, exp_y = expected_box[0], expected_box[1]
+        x_diff = abs(max_loc[0] - exp_x)
+        y_diff = abs(max_loc[1] - exp_y)
+        
+        if x_diff > tolerance_px or y_diff > tolerance_px:
+            return {
+                "pass": False,
+                "reason": f"Value tile detected at unexpected position {detected_box} (expected near {expected_box})"
+            }
+            
+        # Check overlap with product
+        if boxes_overlap(detected_box, product_box):
+            return {
+                "pass": False,
+                "reason": "Value tile overlaps with the product packshot. Keep them separated."
+            }
+            
+        # Check overlap with logo
+        if boxes_overlap(detected_box, logo_box):
+            return {
+                "pass": False,
+                "reason": "Value tile overlaps with the brand logo. Keep them separated."
+            }
+            
+        return {
+            "pass": True,
+            "tile_location": detected_box,
+            "confidence": round(max_val, 2)
+        }
+    except Exception as e:
+        return {"pass": False, "reason": f"Failed to verify value tile: {str(e)}"}
+
+
+def get_contrast_ratio(color1_bgr, color2_bgr):
+    """
+    Computes WCAG 2.0 contrast ratio between two BGR colors.
+    """
+    def luminance(bgr):
+        # Convert BGR to RGB relative luminance
+        rgb = [x / 255.0 for x in reversed(bgr)]
+        rgb = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in rgb]
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    
+    l1 = luminance(color1_bgr)
+    l2 = luminance(color2_bgr)
+    
+    lighter = max(l1, l2)
+    darker = min(l1, l2)
+    
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def check_text_contrast(img_cv, text_region):
+    """
+    Calculates the contrast ratio of the text inside the given bounding box region.
+    Uses K-Means clustering (K=2) on BGR color pixels to distinguish text from background.
+    """
+    try:
+        x1, y1, x2, y2 = text_region
+        h_img, w_img = img_cv.shape[:2]
+        
+        # Clamp coordinates to image boundaries
+        x1 = max(0, min(x1, w_img - 1))
+        y1 = max(0, min(y1, h_img - 1))
+        x2 = max(x1 + 1, min(x2, w_img))
+        y2 = max(y1 + 1, min(y2, h_img))
+        
+        region = img_cv[y1:y2, x1:x2]
+        if region.size == 0:
+            return {"pass": True, "contrast_ratio": 21.0}
+            
+        # Reshape to 2D array of pixels
+        pixels = region.reshape(-1, 3).astype(np.float32)
+        
+        # K-Means to find two primary colors: background vs text
+        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 10, 1.0)
+        flags = cv2.KMEANS_RANDOM_CENTERS
+        _, _, centers = cv2.kmeans(pixels, 2, None, criteria, 10, flags)
+        
+        color1 = centers[0]
+        color2 = centers[1]
+        
+        ratio = get_contrast_ratio(color1, color2)
+        return {
+            "pass": ratio >= 4.5,
+            "contrast_ratio": round(ratio, 2)
+        }
+        
+    except Exception as e:
+        print(f"Error checking text contrast: {e}")
+        return {"pass": False, "contrast_ratio": 1.0, "reason": str(e)}
+
+
+def check_logo_placement(img_cv, logo_img, expected_box, min_size_ratio=0.01, tolerance_px=15):
+    """
+    Finds the logo in the final banner using multi-scale template matching.
+    Scales are searched relative to the expected size of the logo in the banner.
+    """
+    try:
+        from PIL import Image
+        banner_gray = cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
+        h_banner, w_banner = banner_gray.shape
+        banner_area = h_banner * w_banner
+        
+        # Calculate expected size from the expected box
+        exp_x1, exp_y1, exp_x2, exp_y2 = expected_box
+        exp_w = exp_x2 - exp_x1
+        exp_h = exp_y2 - exp_y1
+        
+        # Resize logo to expected size first
+        logo_resized_pil = logo_img.resize((exp_w, exp_h), Image.Resampling.LANCZOS)
+        logo_np = np.array(logo_resized_pil)
+        
+        if len(logo_np.shape) == 3:
+            # Handle alpha blend transparency on the actual banner background color
+            if logo_np.shape[2] == 4:
+                alpha = logo_np[:, :, 3:4] / 255.0
+                # Sample background color from top-left corner of the banner (BGR to RGB)
+                bg_color_rgb = img_cv[0, 0][::-1]
+                bg = np.ones_like(logo_np[:, :, :3]) * bg_color_rgb
+                logo_rgb = (logo_np[:, :, :3] * alpha + bg * (1.0 - alpha)).astype(np.uint8)
+                logo_gray = cv2.cvtColor(logo_rgb, cv2.COLOR_RGB2GRAY)
+            else:
+                logo_gray = cv2.cvtColor(logo_np, cv2.COLOR_RGB2GRAY)
+        else:
+            logo_gray = logo_np
+
+        best_val = -1
+        best_loc = None
+        best_w, best_h = 0, 0
+        
+        # Search scales around the expected size (0.8x to 1.2x)
+        for scale in [0.8, 0.9, 1.0, 1.1, 1.2]:
+            lw = int(logo_gray.shape[1] * scale)
+            lh = int(logo_gray.shape[0] * scale)
+            
+            if lw < 10 or lh < 10 or lw >= w_banner or lh >= h_banner:
+                continue
+                
+            resized_logo = cv2.resize(logo_gray, (lw, lh), interpolation=cv2.INTER_AREA)
+            
+            result = cv2.matchTemplate(banner_gray, resized_logo, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(result)
+            
+            if max_val > best_val:
+                best_val = max_val
+                best_loc = max_loc
+                best_w, best_h = lw, lh
+
+        if best_val < 0.7:
+            return {
+                "pass": False,
+                "reason": f"Logo not found in banner (match confidence: {best_val:.2f} < 0.70)"
+            }
+            
+        detected_box = (best_loc[0], best_loc[1], best_loc[0] + best_w, best_loc[1] + best_h)
+        logo_area = best_w * best_h
+        size_ratio = logo_area / banner_area
+        
+        # 1. Position Verification
+        x_diff = abs(best_loc[0] - exp_x1)
+        y_diff = abs(best_loc[1] - exp_y1)
+        
+        if x_diff > tolerance_px or y_diff > tolerance_px:
+            return {
+                "pass": False,
+                "reason": f"Logo detected at unexpected position {detected_box} (expected near {expected_box})"
+            }
+            
+        # 2. Size Verification
+        if size_ratio < min_size_ratio:
+            return {
+                "pass": False,
+                "reason": f"Logo size is too small ({(size_ratio*100):.2f}% of banner area, required at least {(min_size_ratio*100):.2f}%)"
+            }
+            
+        return {
+            "pass": True,
+            "logo_location": detected_box,
+            "confidence": round(best_val, 2),
+            "size_ratio": round(size_ratio * 100, 2)
+        }
+        
+    except Exception as e:
+        return {"pass": False, "reason": f"Failed to verify logo placement: {str(e)}"}
+
+
 

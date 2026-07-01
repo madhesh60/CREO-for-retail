@@ -14,7 +14,6 @@ import base64
 from typing import Optional, List
 
 from generate_creatives import generate_all
-from ai_agent import generate_ad_image
 from database import db
 from models import UserCreate, UserLogin, UserModel, Token
 from auth import verify_password, get_password_hash, create_access_token, get_current_user
@@ -100,6 +99,7 @@ async def extract(
     clubcard_price: Optional[str] = Form(None),
     regular_price: Optional[str] = Form(None),
     clubcard_date: Optional[str] = Form(None),
+    value_tile_text: Optional[str] = Form(None),
 ):
     spec = {
         "main_message": main_message.strip() if main_message else "",
@@ -114,6 +114,7 @@ async def extract(
         "clubcard_price": clubcard_price.strip() if clubcard_price else None,
         "regular_price": regular_price.strip() if regular_price else None,
         "clubcard_date": clubcard_date.strip() if clubcard_date else None,
+        "value_tile_text": value_tile_text.strip() if value_tile_text else None,
     }
     return spec
 
@@ -234,10 +235,4 @@ async def generate_images(
 # ---------------- AI GEN EXTENSION ----------------
 @app.post("/ai-generate")
 async def ai_generate_proxy(prompt: str = Form(...)):
-    try:
-        # Call the logic derived from AD-generator
-        img_bytes = generate_ad_image(prompt)
-        # Return directly as image
-        return Response(content=img_bytes, media_type="image/jpeg")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(status_code=501, detail="AI image generation is not configured. Set up an image generation API and wire it here.")

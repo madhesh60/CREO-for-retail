@@ -160,6 +160,7 @@ PRICE_PATTERNS = [
 SAFE_ZONES = {
     "instagram_story": {"top": 200, "bottom": 250},
     "facebook_feed": {"top": 0, "bottom": 0},
+    "instagram_post": {"top": 0, "bottom": 0},
     "landscape": {"top": 0, "bottom": 0}
 }
 
@@ -274,5 +275,6 @@ ERROR_CODES = {
     "PACKSHOT_DISTANCE": "E011",
     "CTA_NOT_ALLOWED": "E012",
     "PACKSHOT_TOO_SMALL": "E013",
-    "PACKSHOT_OFF_CENTER": "W002"
+    "PACKSHOT_OFF_CENTER": "W002",
+    "TILE_OVERLAP": "E014"
 }

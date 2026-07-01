@@ -152,40 +152,37 @@ export default function Docs() {
   );
 
   return (
-    <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '40px 20px', fontFamily: '"Segoe UI", sans-serif', color: '#333', lineHeight: '1.6' }}>
+    <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '60px 40px' }}>
 
-      {/* Header */}
-      <div style={{ textAlign: 'center', marginBottom: '60px' }}>
-        <h1 style={{ fontSize: '36px', marginBottom: '16px', color: '#111' }}>Reference Guide</h1>
-        <p style={{ fontSize: '18px', color: '#666', maxWidth: '700px', margin: '0 auto' }}>
-          This system ("Limitless") automates strict retail compliance. Use this guide to understand how it makes decisions and how to fix rejection errors.
+      <div style={{ marginBottom: '60px' }}>
+        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '44px', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', marginBottom: '8px' }}>Reference Guide</h1>
+        <p style={{ fontSize: '15px', color: 'var(--text-muted)' }}>
+          This system ("Limitless") automates strict retail compliance. Use this guide to understand how it works and how to resolve errors.
         </p>
       </div>
 
-      {/* Workflow Section */}
       <div style={{ marginBottom: '60px' }}>
-        <h2 style={{ fontSize: '24px', marginBottom: '24px', borderBottom: '2px solid #eee', paddingBottom: '12px' }}>System Workflow</h2>
+        <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '22px', fontWeight: 600, fontStyle: 'italic', marginBottom: '24px', paddingBottom: '12px', borderBottom: '1px solid var(--border)', color: 'var(--text-primary)' }}>System Workflow</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
           {WORKFLOW_STEPS.map((s, i) => (
-            <div key={i} style={{ padding: '20px', backgroundColor: '#f5f7fa', borderRadius: '8px', border: '1px solid #e1e4e8' }}>
-              <div style={{ fontSize: '12px', textTransform: 'uppercase', fontWeight: 'bold', color: '#00539F', marginBottom: '8px' }}>{s.step}</div>
-              <h3 style={{ fontSize: '18px', marginBottom: '10px', marginTop: 0 }}>{s.title}</h3>
-              <p style={{ fontSize: '14px', color: '#444', margin: 0 }}>{s.desc}</p>
+            <div key={i} style={{ padding: '20px', background: 'var(--surface)', borderRadius: '8px', border: '1px solid var(--border)' }}>
+              <div style={{ fontSize: '11px', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: '8px' }}>{s.step}</div>
+              <h3 style={{ fontSize: '15px', fontWeight: 700, marginBottom: '8px', marginTop: 0 }}>{s.title}</h3>
+              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.6 }}>{s.desc}</p>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Simple Rules Cheat Sheet */}
       <div style={{ marginBottom: '60px' }}>
-        <h2 style={{ fontSize: '24px', marginBottom: '24px', borderBottom: '2px solid #eee', paddingBottom: '12px' }}>Quick Rules Checklist</h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '20px' }}>
+        <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '22px', fontWeight: 600, fontStyle: 'italic', marginBottom: '24px', paddingBottom: '12px', borderBottom: '1px solid var(--border)', color: 'var(--text-primary)' }}>Quick Rules Checklist</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px' }}>
           {SIMPLE_RULES_LIST.map((cat, i) => (
-            <div key={i} style={{ border: '1px solid #eee', borderRadius: '8px', padding: '20px' }}>
-              <h3 style={{ marginTop: 0, color: '#111', fontSize: '16px' }}>{cat.category}</h3>
-              <ul style={{ paddingLeft: '20px', margin: 0 }}>
+            <div key={i} style={{ border: '1px solid var(--border)', borderRadius: '8px', padding: '20px', background: 'var(--surface)' }}>
+              <h3 style={{ marginTop: 0, color: 'var(--text-primary)', fontSize: '14px', fontWeight: 700, marginBottom: '12px' }}>{cat.category}</h3>
+              <ul style={{ paddingLeft: '18px', margin: 0 }}>
                 {cat.rules.map((r, j) => (
-                  <li key={j} style={{ fontSize: '14px', color: '#555', marginBottom: '6px' }}>{r}</li>
+                  <li key={j} style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '6px', lineHeight: 1.5 }}>{r}</li>
                 ))}
               </ul>
             </div>
@@ -193,50 +190,44 @@ export default function Docs() {
         </div>
       </div>
 
-      {/* Error Search Section with Interactive Modal */}
       <div>
-        <h2 style={{ fontSize: '24px', marginBottom: '24px', borderBottom: '2px solid #eee', paddingBottom: '12px' }}>Error & Fix Library</h2>
+        <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '22px', fontWeight: 600, fontStyle: 'italic', marginBottom: '24px', paddingBottom: '12px', borderBottom: '1px solid var(--border)', color: 'var(--text-primary)' }}>Error and Fix Library</h2>
 
-        <div style={{ marginBottom: '30px' }}>
+        <div style={{ marginBottom: '24px' }}>
           <input
+            id="docs-search"
             type="text"
-            placeholder="Type an error code (E004) or keyword (e.g. Clubcard)..."
+            placeholder="Search by error code (E004) or keyword (e.g. Clubcard)..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            style={{
-              width: '100%', padding: '16px', fontSize: '16px', borderRadius: '6px',
-              border: '1px solid #ccc', outline: 'none'
-            }}
+            style={{ width: '100%', padding: '12px 0', fontSize: '14px', border: 'none', borderBottom: '1.5px solid var(--border)', background: 'transparent', outline: 'none', boxSizing: 'border-box' }}
           />
         </div>
 
-        <div style={{ display: 'grid', gap: '12px' }}>
+        <div style={{ display: 'grid', gap: '8px' }}>
           {filteredErrors.length === 0 ? (
-            <div style={{ padding: '20px', textAlign: 'center', color: '#666' }}>No results found.</div>
+            <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '14px' }}>No results.</div>
           ) : (
             filteredErrors.map((err) => (
               <div
                 key={err.code}
                 onClick={() => setSelectedError(err)}
                 style={{
-                  display: 'flex', alignItems: 'center', gap: '20px', padding: '16px',
-                  backgroundColor: '#fff', border: '1px solid #eee', borderRadius: '8px',
-                  cursor: 'pointer', transition: 'background 0.2s'
+                  display: 'flex', alignItems: 'center', gap: '16px', padding: '14px 16px',
+                  background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px',
+                  cursor: 'pointer', transition: 'border-color 0.15s'
                 }}
-                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#fafafa'}
-                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#fff'}
+                onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--text-primary)'}
+                onMouseLeave={e => e.currentTarget.style.borderColor = 'var(--border)'}
               >
-                <div style={{
-                  fontFamily: 'monospace', fontWeight: 'bold', color: '#d32f2f',
-                  backgroundColor: '#ffebee', padding: '6px 10px', borderRadius: '4px'
-                }}>
+                <div style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--error)', fontSize: '12px', background: 'var(--error-bg)', padding: '4px 8px', borderRadius: '4px', flexShrink: 0 }}>
                   {err.code}
                 </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: '600', color: '#333' }}>{err.title}</div>
-                  <div style={{ fontSize: '13px', color: '#666', marginTop: '2px' }}>{err.rule}</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: '14px', color: 'var(--text-primary)' }}>{err.title}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>{err.rule}</div>
                 </div>
-                <div style={{ fontSize: '20px', color: '#ccc' }}>→</div>
+                <div style={{ fontSize: '14px', color: 'var(--text-muted)' }}>›</div>
               </div>
             ))
           )}
@@ -247,49 +238,40 @@ export default function Docs() {
       {selectedError && (
         <div
           onClick={() => setSelectedError(null)}
-          style={{
-            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            zIndex: 9999
-          }}
+          style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}
         >
           <div
             onClick={e => e.stopPropagation()}
-            style={{
-              backgroundColor: 'white', width: '600px', maxWidth: '90%', borderRadius: '12px',
-              padding: '40px', boxShadow: '0 4px 20px rgba(0,0,0,0.15)', position: 'relative'
-            }}
+            style={{ background: '#fff', width: '560px', maxWidth: '90vw', borderRadius: '12px', padding: '36px', position: 'relative', border: '1px solid var(--border)' }}
           >
             <button
+              id="docs-modal-close"
               onClick={() => setSelectedError(null)}
-              style={{ position: 'absolute', top: '20px', right: '20px', border: 'none', background: 'none', fontSize: '24px', cursor: 'pointer', color: '#999' }}
+              style={{ position: 'absolute', top: '16px', right: '16px', border: 'none', background: 'none', fontSize: '20px', cursor: 'pointer', color: 'var(--text-muted)', lineHeight: 1 }}
             >
-              &times;
+              ×
             </button>
 
+            <div style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--error)', fontSize: '12px', background: 'var(--error-bg)', padding: '4px 10px', borderRadius: '4px', display: 'inline-block', marginBottom: '16px' }}>
+              {selectedError.code}
+            </div>
+
+            <h2 style={{ marginTop: 0, marginBottom: '20px', fontSize: '22px', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>{selectedError.title}</h2>
+
+            <div style={{ paddingBottom: '16px', marginBottom: '16px', borderBottom: '1px solid var(--border)' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '4px' }}>Rule</div>
+              <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>{selectedError.rule}</div>
+            </div>
+
             <div style={{ marginBottom: '20px' }}>
-              <span style={{ backgroundColor: '#d32f2f', color: 'white', padding: '6px 12px', borderRadius: '4px', fontWeight: 'bold', fontSize: '14px' }}>
-                {selectedError.code}
-              </span>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '6px' }}>Why this happened</div>
+              <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>{selectedError.desc}</p>
             </div>
 
-            <h2 style={{ marginTop: 0, marginBottom: '10px', fontSize: '28px', color: '#111' }}>{selectedError.title}</h2>
-
-            <div style={{ borderBottom: '1px solid #eee', paddingBottom: '20px', marginBottom: '20px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#888', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Official Rule</div>
-              <div style={{ fontSize: '16px', color: '#333' }}>{selectedError.rule}</div>
+            <div style={{ background: 'var(--info-bg)', padding: '16px', borderRadius: '8px', borderLeft: '3px solid var(--info-text)' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--info-text)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '6px' }}>How to Fix</div>
+              <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-primary)', lineHeight: 1.6 }}>{selectedError.fix}</p>
             </div>
-
-            <div style={{ marginBottom: '30px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#888', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>Why this happened</div>
-              <p style={{ margin: 0, fontSize: '16px', color: '#444' }}>{selectedError.desc}</p>
-            </div>
-
-            <div style={{ backgroundColor: '#f0f9ff', padding: '20px', borderRadius: '8px', borderLeft: '4px solid #00539f' }}>
-              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#00539f', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>How to Fix</div>
-              <p style={{ margin: 0, fontSize: '16px', color: '#333' }}><strong>{selectedError.fix}</strong></p>
-            </div>
-
           </div>
         </div>
       )}

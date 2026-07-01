@@ -14,9 +14,7 @@ export default function AIgen() {
     setLoading(true);
     setError('');
     setImageUrl(null);
-
     try {
-      // Construct prompt exactly like the AD-generator reference
       const fullPrompt = `${headline}. Product: ${productName}. High quality commercial product photography. Award-winning product shot.`;
       const url = await generateAiImage(fullPrompt);
       setImageUrl(url);
@@ -28,61 +26,59 @@ export default function AIgen() {
   };
 
   return (
-    <div style={styles.panel}>
-      <h1 style={styles.heroTitle}>AI Concept Generator</h1>
-      <p style={{ color: '#666', marginBottom: '20px' }}>
-        Generate commercial product concepts. Enter a headline and product name below.
+    <div style={{ maxWidth: '720px', margin: '0 auto', padding: '60px 40px' }}>
+      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '40px', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', marginBottom: '8px' }}>AI Concept Generator</h1>
+      <p style={{ fontSize: '15px', color: 'var(--text-muted)', marginBottom: '48px' }}>
+        Generate commercial product concepts from a headline and product name.
       </p>
 
-      <div style={{ maxWidth: '600px', margin: '0 auto' }}>
-        <div style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-
-          <div>
-            <label style={styles.label}>Headline / Ad Copy</label>
-            <input
-              type="text"
-              placeholder="e.g. Experience the freshness of nature"
-              value={headline}
-              onChange={(e) => setHeadline(e.target.value)}
-              style={{ ...styles.input, width: '100%' }}
-            />
-          </div>
-
-          <div>
-            <label style={styles.label}>Product Name</label>
-            <input
-              type="text"
-              placeholder="e.g. Luxury Shampoo Bottle"
-              value={productName}
-              onChange={(e) => setProductName(e.target.value)}
-              style={{ ...styles.input, width: '100%' }}
-            />
-          </div>
-
-          <button
-            onClick={handleGenerate}
-            style={{ ...styles.button, justifyContent: 'center' }}
-            disabled={loading}
-          >
-            {loading ? 'Generating Concept...' : 'Generate AI Image'}
-          </button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', marginBottom: '32px' }}>
+        <div>
+          <label style={styles.label}>Headline / Ad Copy</label>
+          <input
+            id="aigen-headline"
+            type="text"
+            placeholder="e.g. Experience the freshness of nature"
+            value={headline}
+            onChange={e => setHeadline(e.target.value)}
+            style={styles.input}
+          />
         </div>
-
-        {error && (
-          <div style={{ padding: '12px', backgroundColor: '#ffeef0', color: '#b31d28', borderRadius: '6px', marginBottom: '20px' }}>
-            Error: {error}
-          </div>
-        )}
-
-        {imageUrl && (
-          <div style={{ borderRadius: '12px', overflow: 'hidden', border: '1px solid #eee', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
-            <img src={imageUrl} alt="Generated Concept" style={{ width: '100%', display: 'block' }} />
-            <div style={{ padding: '12px', background: '#f9fafb', fontSize: '13px', color: '#666', borderTop: '1px solid #eee' }}>
-              Use for reference and AI generated ads
-            </div>
-          </div>
-        )}
+        <div>
+          <label style={styles.label}>Product Name</label>
+          <input
+            id="aigen-product"
+            type="text"
+            placeholder="e.g. Luxury Shampoo Bottle"
+            value={productName}
+            onChange={e => setProductName(e.target.value)}
+            style={styles.input}
+          />
+        </div>
+        <button
+          id="aigen-generate"
+          onClick={handleGenerate}
+          style={styles.button}
+          disabled={loading || !headline}
+        >
+          {loading ? 'Generating...' : 'Generate AI Image'}
+        </button>
       </div>
+
+      {error && (
+        <div style={{ padding: '12px 16px', background: 'var(--error-bg)', border: '1px solid #FECACA', borderRadius: '6px', fontSize: '13px', color: 'var(--error)', marginBottom: '24px' }}>
+          {error}
+        </div>
+      )}
+
+      {imageUrl && (
+        <div style={{ borderRadius: '10px', overflow: 'hidden', border: '1px solid var(--border)' }}>
+          <img src={imageUrl} alt="Generated Concept" style={{ width: '100%', display: 'block' }} />
+          <div style={{ padding: '14px 16px', background: 'var(--surface)', fontSize: '12px', color: 'var(--text-muted)', borderTop: '1px solid var(--border)' }}>
+            AI generated concept. For reference only.
+          </div>
+        </div>
+      )}
     </div>
   );
 }
