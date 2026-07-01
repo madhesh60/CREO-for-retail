@@ -1,21 +1,40 @@
 from formats import FORMATS
 from background_generator import generate_background
+from gradient_generator import generate_mood_background, generate_gradient_background
+from mood_engine import analyse_product_mood, MOOD_STYLES
 from composer import compose_creative
 from exporter import export_image
 from validator import (
-    validate_text_content, 
-    validate_image_content, 
-    validate_spec, 
-    check_safe_zones, 
+    validate_text_content,
+    validate_image_content,
+    validate_spec,
+    check_safe_zones,
     check_value_tile_overlap,
     check_text_contrast,
     check_logo_placement
 )
 
 def generate_all(spec, products, logo):
+    """
+    Full generation pipeline.
+
+    Steps
+    -----
+    0. Spec validation            (fail fast — blocks everything below)
+    1. Text content validation    (banned words, forbidden phrases)
+    2. Image content validation   (face detection, CNN alcohol classifier)
+    3. Colour Mood Engine         (NEW — extracts mood from primary product)
+    4. Per-format composition     (background → compose → post-CV checks)
+    5. Export                     (PNG + JPEG ≤ 500 KB)
+
+    The mood detected in step 3 is:
+      - Stored in spec["detected_mood"] so the composer can read it
+      - Used to generate a gradient background matched to the product
+      - Returned to the frontend inside validation["mood"] for display
+    """
     outputs = {}
-    
-    # Legacy support
+
+    # Legacy support — accept single PIL Image or list
     if not isinstance(products, list):
         products = [products]
 
@@ -82,9 +101,67 @@ def generate_all(spec, products, logo):
     # Block generation on hard failure
     if not validation["valid"]:
         return outputs
-    
+
+    # ── Step 3: Colour Mood Engine ────────────────────────────────────────────
+    # Analyse the primary product packshot to detect its dominant mood.
+    # This drives background generation for ALL formats below.
+    #
+    # Rules:
+    #   - Always runs on the first (primary) product image.
+    #   - If the user manually picked a background_color in the spec, we
+    #     respect that and skip mood-driven generation for that colour.
+    #   - The detected mood is stored in spec so composer can access it.
+    # ─────────────────────────────────────────────────────────────────────────
+    user_picked_colour = spec.get("background_color")    # hex string or None
+
+    mood_result = analyse_product_mood(products[0])
+    detected_mood = mood_result["mood"]                   # e.g. "warm", "cool"
+
+    # Persist mood into spec so composer and future modules can read it
+    spec["detected_mood"] = detected_mood
+
+    # Also expose it on the validation block so the frontend can display it
+    validation["mood"] = detected_mood
+    validation["palette"] = [
+        list(colour) for colour in mood_result["palette"][:3]  # top 3 as JSON-safe lists
+    ]
+
+    print(f"[Pipeline] Mood detected: {detected_mood} | User colour: {user_picked_colour}")
+
+    # Check if AI background generation (Stable Diffusion) is available and should be used
+    sd_available = False
+    pipe = None
+    if not user_picked_colour:
+        try:
+            from ai_background_generator import sd_pipeline_available, load_sd_pipeline, generate_with_retry
+            if sd_pipeline_available():
+                pipe = load_sd_pipeline()
+                sd_available = True
+                print("[Pipeline] Stable Diffusion background generator is active.")
+        except Exception as e:
+            print(f"[Pipeline] Failed to initialize Stable Diffusion pipeline: {e}. Falling back to gradients.")
+
     for fmt, (W, H) in FORMATS.items():
-        bg = generate_background("clean", W, H, custom_color=spec.get("background_color"))
+
+        # ── Background selection ───────────────────────────────────────────
+        # Priority order:
+        #   1. User manually set a hex colour → use flat background (respect user intent)
+        #   2. No user colour AND SD available → generate mood-driven AI background using SD
+        #   3. No user colour AND SD unavailable → use mood-driven gradient background (fallback)
+        # This means: if the user picks a colour we never override it.
+        # ──────────────────────────────────────────────────────────────────
+        if user_picked_colour:
+            # User explicitly chose a background colour — honour it.
+            bg = generate_background("clean", W, H, custom_color=user_picked_colour)
+        elif sd_available and pipe is not None:
+            # Generate AI background using Stable Diffusion with retry/fallback
+            category = validation.get("category", "personal_care")
+            is_alcohol = spec.get("is_alcohol", False)
+            bg, attempts = generate_with_retry(pipe, detected_mood, category, is_alcohol, W, H)
+            validation["bg_attempts"] = validation.get("bg_attempts", 0) + attempts
+        else:
+            # No manual colour → generate gradient from detected product mood.
+            bg = generate_mood_background(detected_mood, W, H)
         
         try:
             # Pass list of products to composer (returns canvas, layout_meta)

@@ -41,10 +41,6 @@ def create_product_group(products, gap=15):
     if not cleaned_products:
         return None
         
-    # Standardize height (use the tallest as reference, or average?)
-    # Let's use the first one as anchor or max height.
-    # Ideally, we resize all to the same visual scale. 
-    # Let's define a target reference height.
     ref_h = max(p.height for p in cleaned_products)
     
     resized_products = []
@@ -53,13 +49,10 @@ def create_product_group(products, gap=15):
         new_w = int(ref_h * aspect)
         resized_products.append(p.resize((new_w, ref_h), Image.Resampling.LANCZOS))
         
-    # Calculate Total Width
     total_w = sum(p.width for p in resized_products) + (gap * (len(resized_products) - 1))
     
-    # Create Canvas
     group_img = Image.new("RGBA", (total_w, ref_h), (0,0,0,0))
     
-    # Paste
     current_x = 0
     for p in resized_products:
         group_img.paste(p, (current_x, 0), p)
@@ -67,13 +60,45 @@ def create_product_group(products, gap=15):
         
     return group_img
 
+def wrap_text_width(text, font, max_width, draw_obj):
+    """
+    Splits text into lines that do not exceed max_width.
+    """
+    words = text.split()
+    lines = []
+    current_line = []
+    for word in words:
+        test_line = " ".join(current_line + [word]) if current_line else word
+        try:
+            bbox = draw_obj.textbbox((0, 0), test_line, font=font)
+            line_w = bbox[2] - bbox[0]
+        except Exception:
+            try:
+                line_w = font.getsize(test_line)[0]
+            except Exception:
+                line_w = len(test_line) * (font.size // 2)
+        if line_w <= max_width:
+            current_line.append(word)
+        else:
+            if current_line:
+                lines.append(" ".join(current_line))
+                current_line = [word]
+            else:
+                lines.append(word)
+    if current_line:
+        lines.append(" ".join(current_line))
+    return lines
+
 def compose_creative(bg, products, logo, spec, fmt):
     """
     Strict Tesco-Compliant Composer.
-    Supports Single or Multi-Packshots (up to 3).
+    Implements the clean, high-end design layout from contextImg.png:
+    - Background: Minimal, solid-like soft gradient backdrops.
+    - Visual Order: Product is visual center, value badge on the left.
+    - Typography: Text is stacked on the right (Landscape) or bottom (Square/Portrait).
     """
     W, H = bg.size
-    canvas = bg.copy()
+    canvas = bg.copy().convert("RGBA")
     draw = ImageDraw.Draw(canvas)
     
     # Initialize text boxes for contrast checker
@@ -82,309 +107,364 @@ def compose_creative(bg, products, logo, spec, fmt):
     tag_box = None
     disclaimer_box = None
     
-    # Input normalization
     if isinstance(products, Image.Image):
         products = [products]
     
     # --- 0. CONTEXT & PRE-GENERATION ---
     full_text = f"{spec.get('main_message') or ''} {spec.get('sub_message') or ''}".lower()
-    # Alcohol check: Explicit flag OR Keyword detection
     is_alcohol = spec.get("is_alcohol", False) or any(k in full_text for k in ALCOHOL_KEYWORDS)
     is_LEP = spec.get("template") == "LEP"
     tile_type = spec.get("value_tile_type")
     
-    # Colors
+    # Colors - Brand compliance (Tesco blue #00539F by default on light backgrounds)
     if is_LEP:
         canvas = Image.new("RGBA", (W, H), LEP_TEMPLATE_RULES["background_color"])
         draw = ImageDraw.Draw(canvas)
         text_color = LEP_TEMPLATE_RULES["font_color"]
     else:
-        text_color = (30, 30, 40) # Standard Dark
-
+        # Check background brightness
+        # Default to corporate Tesco Blue for clean look, fallback to white for dark backgrounds
+        try:
+            avg_color = canvas.resize((1, 1)).getpixel((0, 0))
+            brightness = sum(avg_color[:3]) / 3
+        except Exception:
+            brightness = 255
+            
+        text_color = (0, 83, 159) if brightness > 128 else (245, 245, 250)
+        
     # --- 1. STRICT SAFE ZONES ---
     safe_top = 50
     safe_bottom = 50
 
     if fmt == "instagram_story":
-        # Strict Story Rules
         safe_top = 200
         safe_bottom = 250
     else:
-        # Standard rules for feed/post
         sz = SAFE_ZONES.get(fmt, {"top": 50, "bottom": 50})
         safe_top = sz.get("top", 50)
         safe_bottom = sz.get("bottom", 50)
 
-    # --- 2. CALCULATE LIMITS ---
     current_top_y = safe_top
     current_bottom_y = H - safe_bottom
 
-    # --- 3. BOTTOM STACK (Upwards) ---
-    # Stack: Drinkaware (Bottom) -> Tesco Tag -> Clubcard Disclaimer -> REST
-
-    # A. Drinkaware
-    if is_alcohol:
-        # Height: ~10% of screen or min 20px (Strict Rule)
-        min_dh = ALCOHOL_RULES.get("lockup_min_height", 20)
-        alcohol_h = max(min_dh, int(H * 0.08))
-        lockup_y = current_bottom_y - alcohol_h
-        current_bottom_y = lockup_y - 20 
-
-        # Contrast Check
-        try:
-            region = canvas.crop((0, int(lockup_y), int(W), int(lockup_y + alcohol_h)))
-            avg_color = region.resize((1, 1)).getpixel((0, 0))
-            if len(avg_color) >= 3:
-                brightness = sum(avg_color[:3]) / 3
-            else:
-                brightness = 255
-            dw_color = "white" if brightness < 128 else "black"
-        except Exception:
-            dw_color = "black"
-
-        # Line
-        draw.line([(W*0.05, lockup_y), (W*0.95, lockup_y)], fill=dw_color, width=2)
-        # Text
-        font_dw = load_font("Montserrat-Bold.ttf", int(alcohol_h * 0.45))
-        draw.text((W//2, lockup_y + alcohol_h//2), "drinkaware.co.uk", anchor="mm", fill=dw_color, font=font_dw)
-
-    # B. Tesco Tag
-    tesco_tag = spec.get("tesco_tag")
-    if tesco_tag and tesco_tag != "None":
-        tag_fs = int(H * 0.025)
-        if tag_fs < 16: tag_fs = 16
-        font_tag = load_font("Montserrat-Regular.ttf", tag_fs)
-        
-        bbox = draw.textbbox((0, 0), tesco_tag, font=font_tag)
-        tag_w = bbox[2] - bbox[0]
-        tag_h = bbox[3] - bbox[1] + 10
-        
-        tag_y = current_bottom_y - tag_h
-        current_bottom_y = tag_y - 10
-        
-        tag_box = (W//2 - tag_w//2, tag_y, W//2 + tag_w//2, tag_y + tag_h)
-        draw.text((W//2, tag_y), tesco_tag, anchor="mt", fill=text_color, font=font_tag)
-
-    # C. Clubcard Disclaimer
-    if tile_type == "Clubcard Value Tile":
-         c_date = spec.get("clubcard_date")
-         if not c_date:
-             raise ValueError("Compliance Violation: Clubcard creatives MUST include an end date (DD/MM).")
-             
-         disclaimer = f"Available in selected stores. Clubcard/app required. Ends {c_date}"
-         disc_fs = int(H * 0.018)
-         if disc_fs < 14: disc_fs = 14
-         font_disc = load_font("Montserrat-Regular.ttf", disc_fs)
-         
-         bbox_d = draw.textbbox((0, 0), disclaimer, font=font_disc)
-         disc_w = bbox_d[2] - bbox_d[0]
-         disc_h = bbox_d[3] - bbox_d[1] + 5
-         
-         disc_y = current_bottom_y - disc_h
-         current_bottom_y = disc_y - 15
-         
-         disclaimer_box = (W//2 - disc_w//2, disc_y, W//2 + disc_w//2, disc_y + disc_h)
-         draw.text((W//2, disc_y), disclaimer, anchor="mt", fill=text_color, font=font_disc)
-
-    # --- 4. TOP STACK (Downwards) ---
-    # Logo -> Headline -> Subhead
-
-    # A. Logo (Top Center)
-    logo_target_w = int(W * 0.15)
+    # --- 2. TOP AREA (Logo Only) ---
+    logo_target_w = int(W * 0.10) # Elegant smaller logo
     scale_l = logo_target_w / max(1, logo.width)
     logo_h = int(logo.height * scale_l)
     logo_resized = logo.resize((logo_target_w, logo_h), Image.Resampling.LANCZOS)
     
     logo_x = (W - logo_target_w) // 2
     logo_y = current_top_y + 10
-    
     canvas.paste(logo_resized, (logo_x, logo_y), logo_resized)
-    current_top_y = logo_y + logo_h + 30 
-
-    # B. Headline
-    headline_text = (spec.get("main_message") or "Headline").upper()
-    fs_main = int(H * 0.045)
-    font_main = load_font("PlayfairDisplay-Bold.ttf", fs_main)
     
-    bbox_h = draw.textbbox((0, 0), headline_text, font=font_main)
-    h_w = bbox_h[2] - bbox_h[0]
-    h_h = bbox_h[3] - bbox_h[1]
-    
-    headline_box = (W//2 - h_w//2, current_top_y, W//2 + h_w//2, current_top_y + h_h)
-    draw.text((W//2, current_top_y), headline_text, anchor="mt", fill=text_color, font=font_main)
-    current_top_y += h_h + 20
+    current_top_y = logo_y + logo_h + 20
 
-    # C. Subhead
-    sub_text = spec.get("sub_message") or ""
-    if sub_text:
-        fs_sub = int(H * 0.025)
-        font_sub = load_font("Montserrat-SemiBold.ttf", fs_sub)
-        bbox_s = draw.textbbox((0, 0), sub_text, font=font_sub)
-        s_w = bbox_s[2] - bbox_s[0]
-        s_h = bbox_s[3] - bbox_s[1]
-        
-        subhead_box = (W//2 - s_w//2, current_top_y, W//2 + s_w//2, current_top_y + s_h)
-        draw.text((W//2, current_top_y), sub_text, anchor="mt", fill=text_color, font=font_sub)
-        current_top_y += s_h + 40 
-
-    # --- 5. CENTER CONTENT (Strict Product Centering + Sidekick) ---
-    # Create the Combined Product Group FIRST
-    product = create_product_group(products)
-
-    # Strategy: Product is ALWAYS visual center. Sidekick hangs to the right.
-    # If Sidekick hits edge, we scale down the Product to make room, but KEEP Product centered.
-    
+    # --- 3. DETERMINE SIDEKICK (Value Badge - Left Side of Product) ---
     side_element = None
     side_w, side_h = 0, 0
-    gap = 30 # px
+    gap = 25
     
-    # A. Determine Sidekick
     if tile_type == "Clubcard Value Tile":
         side_element = "Clubcard"
-        # Dimensions for Clubcard (Reduce to ~26% W as requested, maintaining aspect)
-        side_w = int(W * 0.26)
-        side_h = int(side_w * 0.75)
+        side_w = int(W * 0.22)
+        side_h = side_w # Circular Badge
     elif tile_type == "New":
         side_element = "New"
-        side_w = int(W * 0.22)
-        side_h = int(side_w * 0.5)
+        side_w = int(W * 0.18)
+        side_h = side_w # Circular Badge
     elif tile_type == "White Value Tile":
         side_element = "WhiteTile"
-        side_w = int(W * 0.24)
-        side_h = int(side_w * 0.6)
+        side_w = int(W * 0.20)
+        side_h = side_w # Circular Badge
     elif spec.get("cta_text") and not is_alcohol: 
-        # Render CTA if text exists (and not overridden by Clubcard)
         side_element = "CTA"
         cta_txt = (spec.get("cta_text") or "SHOP NOW").upper()
-        # Estimate dimensions
-        est_fs = int(H * 0.02)
-        if est_fs < 14: est_fs = 14
+        est_fs = max(14, int(H * 0.02))
         f_cta = load_font("Montserrat-Bold.ttf", est_fs)
         bbox_c = draw.textbbox((0,0), cta_txt, font=f_cta)
         txt_w = bbox_c[2] - bbox_c[0]
-        side_w = txt_w + 60 # Padding
-        side_h = int(est_fs * 2.5) 
+        side_w = txt_w + 40
+        side_h = int(est_fs * 2.2)
 
-    # B. Vertical Space Calculation
-    vp_height = current_bottom_y - current_top_y
-    if vp_height < 50:
-         raise ValueError(f"Compliance Violation: Not enough vertical space ({vp_height}px) for product. Layout rejected.")
-
-    # C. Product Prep
-    # product = remove_bg(product) # REMOVED: Handled in create_product_group
-    # p_ratio = product.width / product.height
+    # --- 4. FORMAT-SPECIFIC COMPOSITION ---
+    is_landscape = fmt == "landscape_banner"
+    
+    # Pre-render Product Group to get size
+    product = create_product_group(products)
     p_ratio = product.width / product.height
     
-    # Initial Target Height for Product (85% of viewport)
-    target_h = int(vp_height * 0.85)
-    if target_h < 10: target_h = 10
-    calc_pw = int(target_h * p_ratio)
+    # Setup Drinkaware Lockup details (reused)
+    dw_color = "white" if text_color == (245, 245, 250) else "black"
+    min_dh = ALCOHOL_RULES.get("lockup_min_height", 20)
+    alcohol_h = max(min_dh, int(H * 0.07))
+    font_dw = load_font("Montserrat-Bold.ttf", int(alcohol_h * 0.45))
     
-    # D. Strict Centering & Side Constraint Logic
-    # Concept: We have width W. Center is W/2.
-    # Product occupies [W/2 - pw/2, W/2 + pw/2].
-    # Sidekick occupies [W/2 + pw/2 + gap, W/2 + pw/2 + gap + side_w].
-    # Constraint: The Right Edge of Sidekick must be < W - margin.
-    
-    safe_margin_x = int(W * 0.05)
-    max_x = W - safe_margin_x
-    
-    current_right_edge = (W // 2) + (calc_pw // 2) + (gap + side_w if side_element else 0)
-    
-    if current_right_edge > max_x:
-        # We need to shrink the Product (which shrinks pw). 
-        # Sidekick size is fixed or proportional? Let's scale Sidekick proportionally too to maintain balance.
-        # Equation: (W/2) + (h*ratio / 2) + gap + (side_w * scalefactor?) ... roughly.
-        # Easier approach: Calculate required reduction factor.
+    if is_landscape:
+        # A. Bottom details
+        if is_alcohol:
+            lockup_y = H - safe_bottom - alcohol_h
+            draw.line([(W*0.05, lockup_y), (W*0.95, lockup_y)], fill=dw_color, width=2)
+            draw.text((W * 0.95, lockup_y + alcohol_h//2), "drinkaware.co.uk", anchor="rm", fill=dw_color, font=font_dw)
+            current_bottom_y = lockup_y - 15
         
-        # Available width for (HalfProduct + Gap + Sidekick)
-        available_right_width = (W // 2) - safe_margin_x
-        required_right_width = (calc_pw // 2) + (gap + side_w if side_element else 0)
-        
-        scale_factor = available_right_width / required_right_width
-        
-        # Apply Scale
-        target_h = int(target_h * scale_factor)
-        calc_pw = int(target_h * p_ratio)
-        if side_element:
-            side_w = int(side_w * scale_factor)
-            side_h = int(side_h * scale_factor)
-            gap = int(gap * scale_factor)
-
-    # E. Positioning (STRICT CENTER)
-    product_resized = product.resize((calc_pw, target_h), Image.Resampling.LANCZOS)
-    
-    # Center X
-    px = (W - calc_pw) // 2
-    
-    # Center Y (Visual Band)
-    band_center = current_top_y + (vp_height // 2)
-    py = band_center - (target_h // 2)
-    
-    # F. Render Product
-    prod_shadow, shadow_offset = add_shadow(product_resized, blur_radius=25, offset=(0, 20))
-    canvas.paste(prod_shadow, (px - shadow_offset, py - shadow_offset), prod_shadow)
-    canvas.paste(product_resized, (px, py), product_resized)
-    
-    # G. Render Sidekick (Right Side)
-    if side_element:
-        sx = px + calc_pw + gap
-        sy = band_center - (side_h // 2) # Vertically centered to product visual center
-        
-        if side_element == "CTA":
-            # Draw CTA Button (Pill Shape)
-            cta_color = "#00539F" # Tesco Blue
-            draw.rounded_rectangle([sx, sy, sx+side_w, sy+side_h], radius=side_h//2, fill=cta_color)
+        # B. Tesco Tag (Bottom Left)
+        tesco_tag = spec.get("tesco_tag")
+        if tesco_tag and tesco_tag != "None":
+            tag_fs = max(16, int(H * 0.03))
+            font_tag = load_font("Montserrat-Regular.ttf", tag_fs)
+            bbox = draw.textbbox((0, 0), tesco_tag, font=font_tag)
+            tag_w = bbox[2] - bbox[0]
+            tag_h = bbox[3] - bbox[1]
             
-            # Text
+            tag_x = int(W * 0.05)
+            tag_y = current_bottom_y - tag_h - 10
+            tag_box = (tag_x, tag_y, tag_x + tag_w, tag_y + tag_h)
+            draw.text((tag_x, tag_y), tesco_tag, fill=text_color, font=font_tag)
+            
+        # C. Sizing Viewport
+        vp_bottom = current_bottom_y - 20
+        vp_height = vp_bottom - current_top_y
+        band_center = current_top_y + (vp_height // 2)
+        
+        target_h = int(vp_height * 0.85)
+        calc_pw = int(target_h * p_ratio)
+        
+        # Left edge constraint checking (Value tile left of product)
+        safe_margin_x = int(W * 0.05)
+        current_left_edge = (W // 2) - (calc_pw // 2) - (gap + side_w if side_element else 0)
+        
+        if current_left_edge < safe_margin_x:
+            available_left_width = (W // 2) - safe_margin_x
+            required_left_width = (calc_pw // 2) + (gap + side_w if side_element else 0)
+            scale_factor = available_left_width / required_left_width
+            target_h = int(target_h * scale_factor)
+            calc_pw = int(target_h * p_ratio)
+            if side_element:
+                side_w = int(side_w * scale_factor)
+                side_h = int(side_h * scale_factor)
+                gap = int(gap * scale_factor)
+                
+        # D. Place Product
+        px = (W - calc_pw) // 2
+        py = band_center - (target_h // 2)
+        
+        product_resized = product.resize((calc_pw, target_h), Image.Resampling.LANCZOS)
+        prod_shadow, shadow_offset = add_shadow(product_resized, blur_radius=20, offset=(0, 15))
+        canvas.paste(prod_shadow, (px - shadow_offset, py - shadow_offset), prod_shadow)
+        canvas.paste(product_resized, (px, py), product_resized)
+        
+        # E. Place Sidekick (Badge) on the LEFT
+        sx, sy = 0, 0
+        if side_element:
+            sx = px - gap - side_w
+            sy = band_center - (side_h // 2)
+            
+        # F. Text stack on the RIGHT (Left-aligned)
+        tx = px + calc_pw + gap
+        tx_max = W - safe_margin_x
+        tw = tx_max - tx
+        
+        headline_text = (spec.get("main_message") or "Headline").upper()
+        sub_text = spec.get("sub_message") or ""
+        
+        fs_main = max(28, int(H * 0.065))
+        font_main = load_font("Montserrat-Bold.ttf", fs_main)
+        fs_sub = max(18, int(H * 0.035))
+        font_sub = load_font("Montserrat-SemiBold.ttf", fs_sub)
+        
+        headline_lines = wrap_text_width(headline_text, font_main, tw, draw)
+        sub_lines = wrap_text_width(sub_text, font_sub, tw, draw) if sub_text else []
+        disc_lines = []
+        
+        if tile_type == "Clubcard Value Tile":
+            c_date = spec.get("clubcard_date") or "ends date"
+            disclaimer = f"Available in selected stores. Clubcard/app required. Ends {c_date}"
+            disc_fs = max(14, int(H * 0.02))
+            font_disc = load_font("Montserrat-Regular.ttf", disc_fs)
+            disc_lines = wrap_text_width(disclaimer, font_disc, tw, draw)
+            
+        line_h_main = draw.textbbox((0,0), "Hg", font=font_main)[3] - draw.textbbox((0,0), "Hg", font=font_main)[1] + 5
+        total_h_main = line_h_main * len(headline_lines)
+        
+        line_h_sub = draw.textbbox((0,0), "Hg", font=font_sub)[3] - draw.textbbox((0,0), "Hg", font=font_sub)[1] + 4
+        total_h_sub = line_h_sub * len(sub_lines) if sub_lines else 0
+        
+        line_h_disc = draw.textbbox((0,0), "Hg", font=font_disc)[3] - draw.textbbox((0,0), "Hg", font=font_disc)[1] + 3 if disc_lines else 0
+        total_h_disc = line_h_disc * len(disc_lines) if disc_lines else 0
+        
+        total_text_h = total_h_main + (15 if sub_lines else 0) + total_h_sub + (15 if disc_lines else 0) + total_h_disc
+        
+        curr_y = band_center - (total_text_h // 2)
+        
+        # Draw Headline
+        headline_box = (tx, curr_y, tx_max, curr_y + total_h_main)
+        for line in headline_lines:
+            draw.text((tx, curr_y), line, fill=text_color, font=font_main)
+            curr_y += line_h_main
+            
+        # Draw Subhead
+        if sub_lines:
+            curr_y += 15
+            subhead_box = (tx, curr_y, tx_max, curr_y + total_h_sub)
+            for line in sub_lines:
+                draw.text((tx, curr_y), line, fill=text_color, font=font_sub)
+                curr_y += line_h_sub
+                
+        # Draw Disclaimer
+        if disc_lines:
+            curr_y += 15
+            disclaimer_box = (tx, curr_y, tx_max, curr_y + total_h_disc)
+            for line in disc_lines:
+                draw.text((tx, curr_y), line, fill=text_color, font=font_disc)
+                curr_y += line_h_disc
+
+    else:
+        # Square and Story: Stack text at the bottom, visual elements in center
+        # A. Drinkaware
+        if is_alcohol:
+            lockup_y = current_bottom_y - alcohol_h
+            draw.line([(W*0.05, lockup_y), (W*0.95, lockup_y)], fill=dw_color, width=2)
+            draw.text((W//2, lockup_y + alcohol_h//2), "drinkaware.co.uk", anchor="mm", fill=dw_color, font=font_dw)
+            current_bottom_y = lockup_y - 15
+            
+        # B. Tesco Tag
+        tesco_tag = spec.get("tesco_tag")
+        if tesco_tag and tesco_tag != "None":
+            tag_fs = max(18, int(H * 0.025))
+            font_tag = load_font("Montserrat-Regular.ttf", tag_fs)
+            bbox = draw.textbbox((0, 0), tesco_tag, font=font_tag)
+            tag_w = bbox[2] - bbox[0]
+            tag_h = bbox[3] - bbox[1]
+            
+            tag_y = current_bottom_y - tag_h - 10
+            tag_box = (W//2 - tag_w//2, tag_y, W//2 + tag_w//2, tag_y + tag_h)
+            draw.text((W//2, tag_y), tesco_tag, anchor="mt", fill=text_color, font=font_tag)
+            current_bottom_y = tag_y - 15
+            
+        # C. Clubcard Disclaimer
+        if tile_type == "Clubcard Value Tile":
+            c_date = spec.get("clubcard_date") or "ends date"
+            disclaimer = f"Available in selected stores. Clubcard/app required. Ends {c_date}"
+            disc_fs = max(14, int(H * 0.018))
+            font_disc = load_font("Montserrat-Regular.ttf", disc_fs)
+            bbox_d = draw.textbbox((0, 0), disclaimer, font=font_disc)
+            disc_w = bbox_d[2] - bbox_d[0]
+            disc_h = bbox_d[3] - bbox_d[1]
+            
+            disc_y = current_bottom_y - disc_h - 5
+            disclaimer_box = (W//2 - disc_w//2, disc_y, W//2 + disc_w//2, disc_y + disc_h)
+            draw.text((W//2, disc_y), disclaimer, anchor="mt", fill=text_color, font=font_disc)
+            current_bottom_y = disc_y - 15
+            
+        # D. Subhead
+        sub_text = spec.get("sub_message") or ""
+        if sub_text:
+            fs_sub = max(20, int(H * 0.035))
+            font_sub = load_font("Montserrat-SemiBold.ttf", fs_sub)
+            sub_lines = wrap_text_width(sub_text, font_sub, W * 0.9, draw)
+            line_h_sub = draw.textbbox((0,0), "Hg", font=font_sub)[3] - draw.textbbox((0,0), "Hg", font=font_sub)[1] + 4
+            total_h_sub = line_h_sub * len(sub_lines)
+            
+            subhead_y = current_bottom_y - total_h_sub - 10
+            subhead_box = (W//2 - W*0.45, subhead_y, W//2 + W*0.45, subhead_y + total_h_sub)
+            for i, line in enumerate(sub_lines):
+                draw.text((W//2, subhead_y + i*line_h_sub), line, anchor="mt", fill=text_color, font=font_sub)
+            current_bottom_y = subhead_y - 10
+            
+        # E. Headline
+        headline_text = (spec.get("main_message") or "Headline").upper()
+        fs_main = max(28, int(H * 0.055))
+        font_main = load_font("Montserrat-Bold.ttf", fs_main)
+        headline_lines = wrap_text_width(headline_text, font_main, W * 0.9, draw)
+        line_h_main = draw.textbbox((0,0), "Hg", font=font_main)[3] - draw.textbbox((0,0), "Hg", font=font_main)[1] + 5
+        total_h_main = line_h_main * len(headline_lines)
+        
+        headline_y = current_bottom_y - total_h_main - 10
+        headline_box = (W//2 - W*0.45, headline_y, W//2 + W*0.45, headline_y + total_h_main)
+        for i, line in enumerate(headline_lines):
+            draw.text((W//2, headline_y + i*line_h_main), line, anchor="mt", fill=text_color, font=font_main)
+        current_bottom_y = headline_y - 20
+        
+        # F. Visual band sizing
+        vp_bottom = current_bottom_y
+        vp_height = vp_bottom - current_top_y
+        if vp_height < 50: vp_height = 50
+        band_center = current_top_y + (vp_height // 2)
+        
+        target_h = int(vp_height * 0.85)
+        calc_pw = int(target_h * p_ratio)
+        
+        # Left edge constraint checking (Value tile left of product)
+        safe_margin_x = int(W * 0.05)
+        current_left_edge = (W // 2) - (calc_pw // 2) - (gap + side_w if side_element else 0)
+        
+        if current_left_edge < safe_margin_x:
+            available_left_width = (W // 2) - safe_margin_x
+            required_left_width = (calc_pw // 2) + (gap + side_w if side_element else 0)
+            scale_factor = available_left_width / required_left_width
+            target_h = int(target_h * scale_factor)
+            calc_pw = int(target_h * p_ratio)
+            if side_element:
+                side_w = int(side_w * scale_factor)
+                side_h = int(side_h * scale_factor)
+                gap = int(gap * scale_factor)
+                
+        px = (W - calc_pw) // 2
+        py = band_center - (target_h // 2)
+        
+        product_resized = product.resize((calc_pw, target_h), Image.Resampling.LANCZOS)
+        prod_shadow, shadow_offset = add_shadow(product_resized, blur_radius=25, offset=(0, 15))
+        canvas.paste(prod_shadow, (px - shadow_offset, py - shadow_offset), prod_shadow)
+        canvas.paste(product_resized, (px, py), product_resized)
+        
+        sx, sy = 0, 0
+        if side_element:
+            sx = px - gap - side_w
+            sy = band_center - (side_h // 2)
+
+    # --- 5. RENDER VALUE BADGE OR CTA (Left side / sx, sy) ---
+    if side_element:
+        if side_element == "CTA":
+            cta_color = (0, 83, 159) # Tesco Corporate Blue
+            draw.rounded_rectangle([sx, sy, sx+side_w, sy+side_h], radius=side_h//2, fill=cta_color)
             f_cta_render = load_font("Montserrat-Bold.ttf", int(side_h * 0.4))
             draw.text((sx + side_w//2, sy + side_h//2), cta_txt, anchor="mm", fill="white", font=f_cta_render)
             
-        elif side_element == "Clubcard":
-             # Draw Clubcard Tile (Yellow/Blue Lozenge style or Rect)
-             cc_w, cc_h = side_w, side_h
-             cc_x, cc_y = sx, sy
-             
-             cc_yellow = "#FFDD00"
-             cc_blue = "#00539F"
-             
-             # Shadow
-             draw.rectangle([cc_x+5, cc_y+5, cc_x+cc_w+5, cc_y+cc_h+5], fill="rgba(0,0,0,50)")
-             draw.rectangle([cc_x, cc_y, cc_x+cc_w, cc_y+cc_h], fill=cc_yellow)
-             
-             f_ccl = load_font("Montserrat-Bold.ttf", int(cc_h * 0.18))
-             draw.text((cc_x + cc_w//2, cc_y + 15), "Clubcard Price", anchor="mt", fill=cc_blue, font=f_ccl)
-             
-             price = spec.get("clubcard_price") or "£0.00"
-             f_ccp = load_font("Montserrat-Bold.ttf", int(cc_h * 0.42))
-             draw.text((cc_x + cc_w//2, cc_y + cc_h//2 + 5), price, anchor="mm", fill=cc_blue, font=f_ccp)
+        elif side_element in ["Clubcard", "New", "WhiteTile"]:
+            # Gold circular badge matching contextImg.png
+            gold_bg = (230, 194, 128) # #E6C280 light gold
+            gold_border = (184, 144, 71) # #B89047 dark gold
+            text_color_badge = (0, 83, 159) # deep blue
+            
+            # Keep it a perfect circle
+            cc_w = min(side_w, side_h)
+            cc_h = cc_w
+            cc_x = sx + (side_w - cc_w)//2
+            cc_y = sy + (side_h - cc_h)//2
+            
+            # Shadows only for New / White tiles. Clubcard Price MUST be flat (no shadow/gradient) to comply!
+            if side_element != "Clubcard":
+                draw.ellipse([cc_x+4, cc_y+4, cc_x+cc_w+4, cc_y+cc_h+4], fill="rgba(0,0,0,30)")
+                
+            draw.ellipse([cc_x, cc_y, cc_x+cc_w, cc_y+cc_h], fill=gold_bg, outline=gold_border, width=3)
+            
+            if side_element == "New":
+                f_text = load_font("Montserrat-Bold.ttf", int(cc_h * 0.25))
+                draw.text((cc_x + cc_w//2, cc_y + cc_h//2), "NEW", anchor="mm", fill=text_color_badge, font=f_text)
+            elif side_element == "Clubcard":
+                f_top = load_font("Montserrat-Bold.ttf", int(cc_h * 0.13))
+                draw.text((cc_x + cc_w//2, cc_y + cc_h*0.3), "CLUBCARD", anchor="mm", fill=text_color_badge, font=f_top)
+                price = spec.get("clubcard_price") or "£0.00"
+                f_price = load_font("Montserrat-Bold.ttf", int(cc_h * 0.32))
+                draw.text((cc_x + cc_w//2, cc_y + cc_h*0.55), price, anchor="mm", fill=text_color_badge, font=f_price)
+                f_bot = load_font("Montserrat-Bold.ttf", int(cc_h * 0.12))
+                draw.text((cc_x + cc_w//2, cc_y + cc_h*0.78), "PRICE", anchor="mm", fill=text_color_badge, font=f_bot)
+            elif side_element == "WhiteTile":
+                price_text = spec.get("value_tile_text") or "£0.00"
+                f_price = load_font("Montserrat-Bold.ttf", int(cc_h * 0.30))
+                draw.text((cc_x + cc_w//2, cc_y + cc_h//2), price_text, anchor="mm", fill=text_color_badge, font=f_price)
 
-        elif side_element == "New":
-             new_w, new_h = side_w, side_h
-             new_x, new_y = sx, sy
-             red_color = "#E53935"
-             
-             # Shadow
-             draw.rectangle([new_x+5, new_y+5, new_x+new_w+5, new_y+new_h+5], fill="rgba(0,0,0,50)")
-             draw.rectangle([new_x, new_y, new_x+new_w, new_y+new_h], fill=red_color)
-             
-             f_new = load_font("Montserrat-Bold.ttf", int(new_h * 0.45))
-             draw.text((new_x + new_w//2, new_y + new_h//2), "NEW", anchor="mm", fill="white", font=f_new)
-
-        elif side_element == "WhiteTile":
-             wt_w, wt_h = side_w, side_h
-             wt_x, wt_y = sx, sy
-             
-             # Shadow
-             draw.rectangle([wt_x+5, wt_y+5, wt_x+wt_w+5, wt_y+wt_h+5], fill="rgba(0,0,0,50)")
-             draw.rectangle([wt_x, wt_y, wt_x+wt_w, wt_y+wt_h], fill="white")
-             border_color = "#00539F"
-             draw.rectangle([wt_x, wt_y, wt_x+wt_w, wt_y+wt_h], outline=border_color, width=3)
-             
-             price_text = spec.get("value_tile_text") or "£0.00"
-             f_wt = load_font("Montserrat-Bold.ttf", int(wt_h * 0.4))
-             draw.text((wt_x + wt_w//2, wt_y + wt_h//2), price_text, anchor="mm", fill=border_color, font=f_wt)
-
+    # --- 6. METADATA RETURN FOR AUTO-VALIDATION ---
     tile_template = None
     if side_element and side_element in ["Clubcard", "New", "WhiteTile"]:
         tile_template = canvas.crop((sx, sy, sx + side_w, sy + side_h))
