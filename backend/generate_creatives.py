@@ -141,6 +141,15 @@ def generate_all(spec, products, logo):
         except Exception as e:
             print(f"[Pipeline] Failed to initialize Stable Diffusion pipeline: {e}. Falling back to gradients.")
 
+    # Clean logo background once before layout composition and validation checks
+    if logo:
+        try:
+            from background_removal import remove_bg
+            logo = remove_bg(logo)
+            print("[Pipeline] Logo background cleaned successfully.")
+        except Exception as e:
+            print(f"[Pipeline] Logo background cleaning failed: {e}")
+
     for fmt, (W, H) in FORMATS.items():
 
         # ── Background selection ───────────────────────────────────────────

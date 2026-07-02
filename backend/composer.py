@@ -120,6 +120,78 @@ def wrap_text_width(text, font, max_width, draw_obj):
         lines.append(" ".join(current_line))
     return lines
 
+
+def srgb_luminance(rgb):
+    vals = [c / 255.0 for c in rgb]
+    vals = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
+    return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+
+def contrast_ratio(c1, c2):
+    l1, l2 = srgb_luminance(c1), srgb_luminance(c2)
+    lighter, darker = max(l1, l2), min(l1, l2)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def get_box_bg_average(canvas, box):
+    try:
+        W, H = canvas.size
+        x1, y1, x2, y2 = [int(v) for v in box]
+        x1 = max(0, min(x1, W - 1))
+        y1 = max(0, min(y1, H - 1))
+        x2 = max(x1 + 1, min(x2, W))
+        y2 = max(y1 + 1, min(y2, H))
+        region = canvas.crop((x1, y1, x2, y2))
+        return region.resize((1, 1)).getpixel((0, 0))[:3]
+    except Exception:
+        return (255, 255, 255)
+
+
+def draw_backing_if_needed(canvas, draw, box, text_color, padding=12, opacity=170):
+    """
+    Checks the contrast of the region under the box. If it is < 4.5:1,
+    draws a semi-transparent rounded rectangle background behind the text.
+    """
+    try:
+        W, H = canvas.size
+        x1, y1, x2, y2 = [int(v) for v in box]
+        x1 = max(0, min(x1, W - 1))
+        y1 = max(0, min(y1, H - 1))
+        x2 = max(x1 + 1, min(x2, W))
+        y2 = max(y1 + 1, min(y2, H))
+        
+        avg = get_box_bg_average(canvas, (x1, y1, x2, y2))
+        cr = contrast_ratio(avg, text_color)
+        
+        if cr < 4.5:
+            # Let's see if the alternative color has better contrast and meets 4.5
+            alt_color = (245, 245, 250) if text_color == (0, 83, 159) else (0, 83, 159)
+            alt_cr = contrast_ratio(avg, alt_color)
+            if alt_cr >= 4.5:
+                # We can just use the alternative color for this block! No backing strip needed!
+                return canvas, draw, alt_color
+            
+            # Neither is compliant, draw a high-opacity backing strip
+            bx1 = max(0, x1 - padding)
+            by1 = max(0, y1 - padding)
+            bx2 = min(W, x2 + padding)
+            by2 = min(H, y2 + padding)
+            
+            if sum(text_color) / 3 > 128:
+                backing_color = (0, 0, 0, opacity)  # Dark backing for light text
+            else:
+                backing_color = (255, 255, 255, opacity)  # Light backing for dark text
+                
+            backing_layer = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+            backing_draw = ImageDraw.Draw(backing_layer)
+            backing_draw.rounded_rectangle([bx1, by1, bx2, by2], radius=10, fill=backing_color)
+            canvas = Image.alpha_composite(canvas.convert("RGBA"), backing_layer)
+            draw = ImageDraw.Draw(canvas)
+    except Exception as e:
+        print(f"Error drawing local backing: {e}")
+    return canvas, draw, text_color
+
+
 def compose_creative(bg, products, logo, spec, fmt):
     """
     Strict Tesco-Compliant Composer.
@@ -148,20 +220,35 @@ def compose_creative(bg, products, logo, spec, fmt):
     is_LEP = spec.get("template") == "LEP"
     tile_type = spec.get("value_tile_type")
     
-    # Colors - Brand compliance (Tesco blue #00539F by default on light backgrounds)
+    # Colors - Brand compliance with WCAG AA contrast guarantee
+    need_text_backing = False  # Flag: add semi-transparent strip behind text if contrast is tight
+    
     if is_LEP:
         canvas = Image.new("RGBA", (W, H), LEP_TEMPLATE_RULES["background_color"])
         draw = ImageDraw.Draw(canvas)
         text_color = LEP_TEMPLATE_RULES["font_color"]
     else:
-        # Check background brightness
+        # Sample actual background color (average of center region for accuracy)
         try:
-            avg_color = canvas.resize((1, 1)).getpixel((0, 0))
-            brightness = sum(avg_color[:3]) / 3
+            avg_color = canvas.resize((1, 1)).getpixel((0, 0))[:3]
         except Exception:
-            brightness = 255
-            
-        text_color = (0, 83, 159) if brightness > 128 else (245, 245, 250)
+            avg_color = (255, 255, 255)
+        
+        tesco_blue = (0, 83, 159)
+        near_white = (245, 245, 250)
+        
+        cr_blue = contrast_ratio(avg_color, tesco_blue)
+        cr_white = contrast_ratio(avg_color, near_white)
+        
+        # Prefer Tesco blue (brand color) if it meets WCAG AA
+        if cr_blue >= 4.5:
+            text_color = tesco_blue
+        elif cr_white >= 4.5:
+            text_color = near_white
+        else:
+            # Neither meets 4.5:1 — pick the better one AND enable text backing
+            text_color = tesco_blue if cr_blue >= cr_white else near_white
+            need_text_backing = True
         
     # --- 1. STRICT SAFE ZONES ---
     safe_top = 50
@@ -342,10 +429,17 @@ def compose_creative(bg, products, logo, spec, fmt):
         
         curr_y = band_center - (total_text_h // 2)
         
+        # Dynamic local contrast check and backing injection
+        canvas, draw, local_text_color = draw_backing_if_needed(
+            canvas, draw,
+            (tx, curr_y, tx_max, curr_y + total_text_h),
+            text_color, padding=12, opacity=170
+        )
+        
         # Draw Headline
         headline_box = (tx, curr_y, tx_max, curr_y + total_h_main)
         for line in headline_lines:
-            draw.text((tx, curr_y), line, fill=text_color, font=font_main)
+            draw.text((tx, curr_y), line, fill=local_text_color, font=font_main)
             curr_y += line_h_main
             
         # Draw Subhead
@@ -353,7 +447,7 @@ def compose_creative(bg, products, logo, spec, fmt):
             curr_y += 20
             subhead_box = (tx, curr_y, tx_max, curr_y + total_h_sub)
             for line in sub_lines:
-                draw.text((tx, curr_y), line, fill=text_color, font=font_sub)
+                draw.text((tx, curr_y), line, fill=local_text_color, font=font_sub)
                 curr_y += line_h_sub
                 
         # Draw Disclaimer
@@ -361,35 +455,39 @@ def compose_creative(bg, products, logo, spec, fmt):
             curr_y += 20
             disclaimer_box = (tx, curr_y, tx_max, curr_y + total_h_disc)
             for line in disc_lines:
-                draw.text((tx, curr_y), line, fill=text_color, font=font_disc)
+                draw.text((tx, curr_y), line, fill=local_text_color, font=font_disc)
                 curr_y += line_h_disc
 
     else:
         # ── SQUARE & STORY LAYOUT ──
         # Stack text at the bottom, visual elements in center
         
-        # A. Drinkaware
+        # Track bottom of the main text stack (above alcohol warning if present)
+        text_stack_bottom = H - safe_bottom
+        
+        # A. Drinkaware warning (always drawn directly at bottom)
         if is_alcohol:
             lockup_y = current_bottom_y - alcohol_h
             draw.line([(W*0.05, lockup_y), (W*0.95, lockup_y)], fill=dw_color, width=2)
             draw.text((W//2, lockup_y + alcohol_h//2), "drinkaware.co.uk", anchor="mm", fill=dw_color, font=font_dw)
             current_bottom_y = lockup_y - 15
+            text_stack_bottom = lockup_y - 15
             
-        # B. Tesco Tag — readable
+        # B. Measure Tesco Tag
         tesco_tag = spec.get("tesco_tag")
+        tag_data = None
         if tesco_tag and tesco_tag != "None":
             tag_fs = max(20, int(H * 0.028))
             font_tag = load_font("Montserrat-Regular.ttf", tag_fs)
             bbox = draw.textbbox((0, 0), tesco_tag, font=font_tag)
             tag_w = bbox[2] - bbox[0]
             tag_h = bbox[3] - bbox[1]
-            
             tag_y = current_bottom_y - tag_h - 10
-            tag_box = (W//2 - tag_w//2, tag_y, W//2 + tag_w//2, tag_y + tag_h)
-            draw.text((W//2, tag_y), tesco_tag, anchor="mt", fill=text_color, font=font_tag)
+            tag_data = (tesco_tag, tag_y, font_tag, tag_w, tag_h)
             current_bottom_y = tag_y - 15
             
-        # C. Clubcard Disclaimer
+        # C. Measure Clubcard Disclaimer
+        disc_data = None
         if tile_type == "Clubcard Value Tile":
             c_date = spec.get("clubcard_date") or "ends date"
             disclaimer = f"Available in selected stores. Clubcard/app required. Ends {c_date}"
@@ -398,39 +496,77 @@ def compose_creative(bg, products, logo, spec, fmt):
             bbox_d = draw.textbbox((0, 0), disclaimer, font=font_disc)
             disc_w = bbox_d[2] - bbox_d[0]
             disc_h = bbox_d[3] - bbox_d[1]
-            
             disc_y = current_bottom_y - disc_h - 5
-            disclaimer_box = (W//2 - disc_w//2, disc_y, W//2 + disc_w//2, disc_y + disc_h)
-            draw.text((W//2, disc_y), disclaimer, anchor="mt", fill=text_color, font=font_disc)
+            disc_data = (disclaimer, disc_y, font_disc, disc_w, disc_h)
             current_bottom_y = disc_y - 15
             
-        # D. Subhead — LARGE like contextImg
+        # D. Measure Subhead
         sub_text = spec.get("sub_message") or ""
+        sub_data = None
         if sub_text:
             fs_sub = max(24, int(H * 0.042))
             font_sub = load_font("Montserrat-SemiBold.ttf", fs_sub)
             sub_lines = wrap_text_width(sub_text, font_sub, W * 0.88, draw)
             line_h_sub = draw.textbbox((0,0), "Hg", font=font_sub)[3] - draw.textbbox((0,0), "Hg", font=font_sub)[1] + 5
             total_h_sub = line_h_sub * len(sub_lines)
-            
             subhead_y = current_bottom_y - total_h_sub - 10
-            subhead_box = (W//2 - W*0.45, subhead_y, W//2 + W*0.45, subhead_y + total_h_sub)
-            for i, line in enumerate(sub_lines):
-                draw.text((W//2, subhead_y + i*line_h_sub), line, anchor="mt", fill=text_color, font=font_sub)
+            sub_data = (sub_lines, subhead_y, line_h_sub, font_sub, total_h_sub)
             current_bottom_y = subhead_y - 10
             
-        # E. Headline — LARGE BOLD like contextImg
+        # E. Measure Headline
         headline_text = (spec.get("main_message") or "Headline").upper()
         fs_main = max(36, int(H * 0.07))
         font_main = load_font("Montserrat-Bold.ttf", fs_main)
         headline_lines = wrap_text_width(headline_text, font_main, W * 0.88, draw)
         line_h_main = draw.textbbox((0,0), "Hg", font=font_main)[3] - draw.textbbox((0,0), "Hg", font=font_main)[1] + 6
         total_h_main = line_h_main * len(headline_lines)
-        
         headline_y = current_bottom_y - total_h_main - 10
-        headline_box = (W//2 - W*0.45, headline_y, W//2 + W*0.45, headline_y + total_h_main)
+        
+        # Draw dynamic backing strip under the full active text stack
+        text_stack_top = int(headline_y)
+        text_stack_box = (int(W * 0.04), text_stack_top, int(W * 0.96), int(text_stack_bottom))
+        
+        canvas, draw, local_text_color = draw_backing_if_needed(
+            canvas, draw,
+            text_stack_box,
+            text_color, padding=14, opacity=170
+        )
+        
+        # --- DRAW TEXT STACK ON TOP OF BACKING ---
+        # Draw Headline
+        max_head_w = 0
+        for line in headline_lines:
+            bbox_h = draw.textbbox((0, 0), line, font=font_main)
+            max_head_w = max(max_head_w, bbox_h[2] - bbox_h[0])
+        head_half_w = max_head_w // 2 + 4
+        headline_box = (int(W//2 - head_half_w), int(headline_y), int(W//2 + head_half_w), int(headline_y + total_h_main))
         for i, line in enumerate(headline_lines):
-            draw.text((W//2, headline_y + i*line_h_main), line, anchor="mt", fill=text_color, font=font_main)
+            draw.text((W//2, headline_y + i*line_h_main), line, anchor="mt", fill=local_text_color, font=font_main)
+            
+        # Draw Subhead
+        if sub_data:
+            sub_lines, subhead_y, line_h_sub, font_sub, total_h_sub = sub_data
+            max_sub_w = 0
+            for line in sub_lines:
+                bbox_s = draw.textbbox((0, 0), line, font=font_sub)
+                max_sub_w = max(max_sub_w, bbox_s[2] - bbox_s[0])
+            sub_half_w = max_sub_w // 2 + 4
+            subhead_box = (int(W//2 - sub_half_w), int(subhead_y), int(W//2 + sub_half_w), int(subhead_y + total_h_sub))
+            for i, line in enumerate(sub_lines):
+                draw.text((W//2, subhead_y + i*line_h_sub), line, anchor="mt", fill=local_text_color, font=font_sub)
+                
+        # Draw Clubcard Disclaimer
+        if disc_data:
+            disclaimer, disc_y, font_disc, disc_w, disc_h = disc_data
+            disclaimer_box = (W//2 - disc_w//2, disc_y, W//2 + disc_w//2, disc_y + disc_h)
+            draw.text((W//2, disc_y), disclaimer, anchor="mt", fill=local_text_color, font=font_disc)
+            
+        # Draw Tesco Tag
+        if tag_data:
+            tesco_tag, tag_y, font_tag, tag_w, tag_h = tag_data
+            tag_box = (W//2 - tag_w//2, tag_y, W//2 + tag_w//2, tag_y + tag_h)
+            draw.text((W//2, tag_y), tesco_tag, anchor="mt", fill=local_text_color, font=font_tag)
+            
         current_bottom_y = headline_y - 25
         
         # F. Visual band sizing
