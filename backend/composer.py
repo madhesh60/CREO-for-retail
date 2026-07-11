@@ -262,8 +262,13 @@ def compose_creative(bg, products, logo, spec, fmt):
         safe_top = sz.get("top", 50)
         safe_bottom = sz.get("bottom", 50)
 
-    current_top_y = safe_top
-    current_bottom_y = H - safe_bottom
+    # Content margin: an extra buffer INSIDE the safe boundary so that text
+    # backing strips (which extend ~14px past their box) and anti-alias fringes
+    # never bleed into the sacred safe zone. Story zones are Hard Fail if touched.
+    CONTENT_MARGIN = 22 if fmt == "instagram_story" else 8
+
+    current_top_y = safe_top + CONTENT_MARGIN
+    current_bottom_y = H - safe_bottom - CONTENT_MARGIN
 
     # --- 2. TOP AREA (Logo — prominently sized like contextImg) ---
     # contextImg shows logo at ~18% of canvas width — much larger than before
@@ -462,8 +467,10 @@ def compose_creative(bg, products, logo, spec, fmt):
         # ── SQUARE & STORY LAYOUT ──
         # Stack text at the bottom, visual elements in center
         
-        # Track bottom of the main text stack (above alcohol warning if present)
-        text_stack_bottom = H - safe_bottom
+        # Track bottom of the main text stack (above alcohol warning if present).
+        # Use the margin-adjusted bottom so the backing strip's padding (~14px)
+        # never bleeds into the safe zone.
+        text_stack_bottom = H - safe_bottom - CONTENT_MARGIN
         
         # A. Drinkaware warning (always drawn directly at bottom)
         if is_alcohol:

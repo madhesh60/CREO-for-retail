@@ -177,14 +177,18 @@ def validate_image_content(image_obj):
              if "warning" in quality:
                  warning_msg = f"[{ERROR_CODES['PACKSHOT_OFF_CENTER']}] {quality['warning']}"
 
-             # 1. Human Detection
-             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-             # Load face cascade
-             face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
-             
-             # Higher threshold to reduce false positives (Set to 10 for strictness as requested)
-             faces = face_cascade.detectMultiScale(gray, scaleFactor=1.2, minNeighbors=10, minSize=(40, 40))
-             
+             # 1. Human Detection.
+             # Use the classical CV core detector (frontal + profile cascades,
+             # deduplicated) at the strict min_neighbors=10 setting to keep the
+             # low false-positive rate while catching side-profile faces too.
+             try:
+                 from cv_core import detect_faces
+                 faces = detect_faces(img, scale_factor=1.2, min_neighbors=10, min_size=40)["boxes"]
+             except Exception:
+                 gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                 face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+                 faces = face_cascade.detectMultiScale(gray, scaleFactor=1.2, minNeighbors=10, minSize=(40, 40))
+
              if len(faces) > 0:
                  return {
                      "valid": False, 
@@ -332,6 +336,8 @@ def check_safe_zones(img_or_path, format_name, tolerance=0.01, diff_threshold=15
     """
     Scans the actual rendered banner image pixels in the top and bottom safe zones.
     Detects if any non-background content exists in these regions.
+    Uses a hybrid approach of color deviation and edge detection to prevent
+    false positives on smooth gradients or soft AI-generated backgrounds.
     """
     try:
         from compliance_rules import SAFE_ZONES
@@ -359,12 +365,16 @@ def check_safe_zones(img_or_path, format_name, tolerance=0.01, diff_threshold=15
         if safe_top == 0 and safe_bottom == 0:
             return {"pass": True}
 
-        # 3. Sample the background color from the top-left corner (0, 0)
-        # We use a 5x5 region to average/median out any border noise
-        corner_region = img[0:5, 0:5]
-        bg_color = np.median(corner_region, axis=(0, 1)).astype(np.int32)
-
-        # 4. Check zones
+        # 4. Check zones.
+        #
+        # Gradient-aware detection:
+        # A vertical/radial gradient means the background colour changes smoothly
+        # from top to bottom. Sampling a single global corner colour (the old
+        # behaviour) made a clean bottom-gradient read as "100% occupied". Instead
+        # we use a PER-ROW MEDIAN as the background reference: on a compliant banner
+        # every row inside a safe zone is uniform background, so its median IS the
+        # background colour for that row. Real content (text/logos) is localised and
+        # deviates from its row's median, while a smooth gradient matches it exactly.
         zones = []
         if safe_top > 0:
             zones.append((img[0:safe_top, :], "top"))
@@ -372,20 +382,31 @@ def check_safe_zones(img_or_path, format_name, tolerance=0.01, diff_threshold=15
             zones.append((img[h-safe_bottom:h, :], "bottom"))
 
         for zone, name in zones:
-            # Calculate color difference for each pixel
-            diff = np.abs(zone.astype(np.int32) - bg_color)
-            diff_sum = np.sum(diff, axis=2)
+            # Check edge density in the safe zone first — a smooth gradient has
+            # almost no Canny edges, so it exits cheaply without false positives.
+            zone_gray = cv2.cvtColor(zone, cv2.COLOR_BGR2GRAY)
+            blurred = cv2.GaussianBlur(zone_gray, (3, 3), 0)
+            edges = cv2.Canny(blurred, 30, 100)
+            edge_ratio = np.sum(edges > 0) / edges.size
 
-            # Count pixels that deviate from background color by more than the threshold
-            non_bg_pixels = np.sum(diff_sum > diff_threshold)
-            total_pixels = zone.shape[0] * zone.shape[1]
-            content_ratio = non_bg_pixels / total_pixels
+            # If there are no sharp shapes/edges in the region, it's just a
+            # background gradient. 0.0015 safely filters empty gradients while catching thin text.
+            if edge_ratio > 0.0015:
+                zone_i = zone.astype(np.int32)
+                # Per-row background reference: median colour across each row's width.
+                row_ref = np.median(zone_i, axis=1, keepdims=True).astype(np.int32)  # (zh,1,3)
+                diff = np.abs(zone_i - row_ref)                                       # broadcasts to (zh,W,3)
+                diff_sum = np.sum(diff, axis=2)
 
-            if content_ratio > tolerance:
-                return {
-                    "pass": False,
-                    "reason": f"Content detected in {name} safe zone ({(content_ratio*100):.1f}% of zone occupied)."
-                }
+                non_bg_pixels = np.sum(diff_sum > diff_threshold)
+                total_pixels = zone.shape[0] * zone.shape[1]
+                content_ratio = non_bg_pixels / total_pixels
+
+                if content_ratio > tolerance:
+                    return {
+                        "pass": False,
+                        "reason": f"Content detected in {name} safe zone ({(content_ratio*100):.1f}% of zone occupied)."
+                    }
 
         return {"pass": True}
         
@@ -615,24 +636,30 @@ def check_logo_placement(img_cv, logo_img, expected_box, min_size_ratio=0.01, to
         detected_box = (best_loc[0], best_loc[1], best_loc[0] + best_w, best_loc[1] + best_h)
         logo_area = best_w * best_h
         size_ratio = logo_area / banner_area
-        
+        width_ratio = best_w / w_banner   # logo prominence relative to banner width
+
         # 1. Position Verification
         x_diff = abs(best_loc[0] - exp_x1)
         y_diff = abs(best_loc[1] - exp_y1)
-        
+
         if x_diff > tolerance_px or y_diff > tolerance_px:
             return {
                 "pass": False,
                 "reason": f"Logo detected at unexpected position {detected_box} (expected near {expected_box})"
             }
-            
-        # 2. Size Verification
-        if size_ratio < min_size_ratio:
+
+        # 2. Size Verification.
+        # Area ratio alone unfairly penalises tall formats (9:16 story): a logo that
+        # is prominent by width can still be <1% of the huge canvas area. So a logo
+        # is "visible enough" if it meets the area floor OR occupies a meaningful
+        # fraction of the banner width (>= 8%).
+        if size_ratio < min_size_ratio and width_ratio < 0.08:
             return {
                 "pass": False,
-                "reason": f"Logo size is too small ({(size_ratio*100):.2f}% of banner area, required at least {(min_size_ratio*100):.2f}%)"
+                "reason": f"Logo size is too small ({(size_ratio*100):.2f}% of banner area / "
+                          f"{(width_ratio*100):.1f}% of width, required >= {(min_size_ratio*100):.2f}% area or 8% width)"
             }
-            
+
         return {
             "pass": True,
             "logo_location": detected_box,

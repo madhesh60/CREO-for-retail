@@ -126,6 +126,26 @@ def generate_all(spec, products, logo):
         list(colour) for colour in mood_result["palette"][:3]  # top 3 as JSON-safe lists
     ]
 
+    # ── Classical CV enrichment (non-blocking) ────────────────────────────────
+    # Quality metrics + colour-harmony scoring on the primary packshot. These
+    # never block generation — they surface insight to the frontend. Fully
+    # wrapped so any CV hiccup can't break the pipeline.
+    try:
+        from cv_core import image_quality_metrics, dominant_colors, palette_harmony
+        q = image_quality_metrics(products[0])
+        validation["packshot_quality"] = q
+        if q.get("focus", 999) < 60:
+            validation["warnings"].append(
+                f"Packshot looks low quality (focus {q['focus']}, exposure {q['exposure']}). "
+                "A sharper image will produce a crisper creative."
+            )
+        dcolors = dominant_colors(products[0], k=5)
+        if dcolors:
+            validation["dominant_colors"] = [c["rgb"] for c in dcolors[:4]]
+            validation["palette_harmony"] = palette_harmony(dcolors)
+    except Exception as e:
+        print(f"[Pipeline] CV enrichment skipped: {e}")
+
     print(f"[Pipeline] Mood detected: {detected_mood} | User colour: {user_picked_colour}")
 
     # Check if AI background generation (Stable Diffusion) is available and should be used
@@ -150,6 +170,9 @@ def generate_all(spec, products, logo):
         except Exception as e:
             print(f"[Pipeline] Logo background cleaning failed: {e}")
 
+    # Per-format compliance results (populated by the post-composition CV checks).
+    format_compliance = {}
+
     for fmt, (W, H) in FORMATS.items():
 
         # ── Background selection ───────────────────────────────────────────
@@ -166,7 +189,10 @@ def generate_all(spec, products, logo):
             # Generate AI background using Stable Diffusion with retry/fallback
             category = validation.get("category", "personal_care")
             is_alcohol = spec.get("is_alcohol", False)
-            bg, attempts = generate_with_retry(pipe, detected_mood, category, is_alcohol, W, H)
+            bg, attempts = generate_with_retry(
+                pipe, detected_mood, category, is_alcohol, W, H,
+                custom_seed=spec.get("sd_seed")
+            )
             validation["bg_attempts"] = validation.get("bg_attempts", 0) + attempts
         else:
             # No manual colour → generate gradient from detected product mood.
@@ -175,24 +201,29 @@ def generate_all(spec, products, logo):
         try:
             # Pass list of products to composer (returns canvas, layout_meta)
             img, layout_meta = compose_creative(bg, products, logo, spec, fmt)
-            
-            # --- Addition 2: Safe Zone Checker with actual pixel measurement ---
+
+            # --- Post-composition CV compliance checks (per-format, isolated) ---
+            # A failure here means THIS format is non-compliant. It is recorded
+            # against the format and its image is withheld, but other valid
+            # formats still export. One bad format never blocks the whole batch.
             import cv2
             import numpy as np
             from compliance_rules import ERROR_CODES
-            
+
             img_np = np.array(img)
             if img_np.shape[2] == 4:
                 img_cv = cv2.cvtColor(img_np, cv2.COLOR_RGBA2BGR)
             else:
                 img_cv = cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
-                
+
+            fmt_errors = []
+
+            # --- Safe Zone Checker with actual pixel measurement ---
             sz_res = check_safe_zones(img_cv, fmt)
             if not sz_res["pass"]:
-                validation["valid"] = False
-                validation["errors"].append(f"[{ERROR_CODES['SAFE_ZONE_VIOLATION']}] {fmt}: {sz_res['reason']}")
+                fmt_errors.append(f"[{ERROR_CODES['SAFE_ZONE_VIOLATION']}] {fmt}: {sz_res['reason']}")
 
-            # --- Addition 3: Value Tile Position and Overlap Detection ---
+            # --- Value Tile Position and Overlap Detection ---
             if layout_meta.get("tile_box") and layout_meta.get("tile_template"):
                 vt_res = check_value_tile_overlap(
                     img_cv=img_cv,
@@ -202,22 +233,20 @@ def generate_all(spec, products, logo):
                     logo_box=layout_meta["logo_box"]
                 )
                 if not vt_res["pass"]:
-                    validation["valid"] = False
-                    validation["errors"].append(f"[{ERROR_CODES['TILE_OVERLAP']}] {fmt}: {vt_res['reason']}")
-            
-            # --- Addition 5: Contrast Checker ---
+                    fmt_errors.append(f"[{ERROR_CODES['TILE_OVERLAP']}] {fmt}: {vt_res['reason']}")
+
+            # --- Contrast Checker ---
             text_boxes = layout_meta.get("text_boxes", {})
             for name, box in text_boxes.items():
                 if box:
                     ct_res = check_text_contrast(img_cv, box)
                     if not ct_res["pass"]:
-                        validation["valid"] = False
-                        validation["errors"].append(
+                        fmt_errors.append(
                             f"[{ERROR_CODES['ACCESSIBILITY_CONTRAST']}] {fmt}: Low text contrast in {name} "
                             f"({ct_res['contrast_ratio']}:1 contrast ratio fails WCAG AA, needs at least 4.5:1)"
                         )
 
-            # --- Addition 6: Logo Detection & Size ---
+            # --- Logo Detection & Size ---
             if layout_meta.get("logo_box") and logo:
                 logo_res = check_logo_placement(
                     img_cv=img_cv,
@@ -225,26 +254,62 @@ def generate_all(spec, products, logo):
                     expected_box=layout_meta["logo_box"]
                 )
                 if not logo_res["pass"]:
-                    validation["valid"] = False
-                    validation["errors"].append(f"[{ERROR_CODES['STRUCTURE_MISSING']}] {fmt}: {logo_res['reason']}")
-            
-            # Requirement: Enable download in final Jpeg and Png.
-            # We generate both
+                    fmt_errors.append(f"[{ERROR_CODES['STRUCTURE_MISSING']}] {fmt}: {logo_res['reason']}")
+
+            # Record per-format compliance status
+            format_compliance[fmt] = {"pass": not fmt_errors, "errors": fmt_errors}
+
+            if fmt_errors:
+                # Non-compliant format: withhold its image, surface its errors,
+                # but keep going so compliant formats still export.
+                validation["warnings"].append(
+                    f"Format '{fmt}' skipped ({len(fmt_errors)} compliance issue(s))."
+                )
+                outputs[fmt] = {"error": "; ".join(fmt_errors), "compliance_errors": fmt_errors}
+                continue
+
+            # Requirement: Enable download in final Jpeg and Png. We generate both.
             png_b64 = export_image(img, format="PNG")
             jpg_b64 = export_image(img, format="JPEG", max_size_kb=500)
-            
+
             outputs[fmt] = {
                 "png": png_b64,
                 "jpg": jpg_b64
             }
         except ValueError as e:
             # Handle specific composition failures (e.g. Mandatory Tag missing)
-            # We return a simple error object or just skip this format
             print(f"Skipping format {fmt} due to error: {e}")
+            format_compliance[fmt] = {"pass": False, "errors": [str(e)]}
             outputs[fmt] = {"error": str(e)}
 
-    # Block generation on post-generation validation failure (e.g. Safe Zones)
-    if not validation["valid"]:
-        return {"validation": validation}
+    # Expose per-format compliance so the frontend can show which formats passed.
+    validation["format_compliance"] = format_compliance
+    # A batch is valid if the content gate passed AND at least one format exported.
+    exported = [f for f in FORMATS if outputs.get(f) and "png" in outputs[f]]
+    validation["exported_formats"] = exported
+    if not exported:
+        validation["valid"] = False
 
     return outputs
+
+
+def generate_variations(spec, products, logo, n=3):
+    """
+    Runs the full creative generation pipeline multiple times with different seeds.
+    Returns a list of complete creative outputs.
+    """
+    results = []
+    # Use distinct seeds to ensure different background variations
+    seeds = [42, 123, 999]
+    for i, seed in enumerate(seeds[:n]):
+        spec_copy = spec.copy()
+        spec_copy["sd_seed"] = seed
+        # Make a copy of spec so variations don't overwrite each other
+        print(f"[Pipeline] Generating variation {i+1}/{n} with seed {seed}...")
+        result = generate_all(spec_copy, products, logo)
+        results.append({
+            "seed": seed,
+            "variation_index": i,
+            "creatives": result
+        })
+    return results

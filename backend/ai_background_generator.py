@@ -199,10 +199,21 @@ def validate_background_cv(pil_image) -> tuple[bool, list[str]]:
         # EasyOCR might not be loaded or installed, skip silently
         pass
 
+    # 6. MSER text-region fallback (classical CV, no heavy deps).
+    #    Works even when EasyOCR is absent. Conservative: only fires when many
+    #    letter-sized stable regions cluster, so it won't trip on SD's soft grain.
+    try:
+        from cv_core import detect_text_regions
+        tr = detect_text_regions(pil_image)
+        if tr.get("has_text") and tr.get("count", 0) >= 12:
+            issues.append(f"MSER detected text-like regions in background ({tr['count']} blobs).")
+    except Exception:
+        pass
+
     is_valid = len(issues) == 0
     return is_valid, issues
 
-def generate_with_retry(pipe, mood: str, category: str, is_alcohol: bool, w: int, h: int, max_attempts: int = 3):
+def generate_with_retry(pipe, mood: str, category: str, is_alcohol: bool, w: int, h: int, max_attempts: int = 3, custom_seed: int = None):
     """
     Full background generation loop with seed variations, CV checks, and fallback to gradients.
     Uses guidance_scale=7.0 (strong prompt adherence) and 25 steps for cleaner flat-color outputs.
@@ -214,7 +225,11 @@ def generate_with_retry(pipe, mood: str, category: str, is_alcohol: bool, w: int
     positive_prompt, negative_prompt = build_sd_prompt(mood, category, is_alcohol)
 
     for attempt in range(1, max_attempts + 1):
-        seed = random.randint(0, 1000000)
+        if attempt == 1 and custom_seed is not None:
+            seed = custom_seed
+        else:
+            seed = random.randint(0, 1000000)
+            
         generator = torch.manual_seed(seed)
         print(f"[SD Generator] Attempt {attempt}/{max_attempts} for mood '{mood}' (Seed: {seed})...")
 

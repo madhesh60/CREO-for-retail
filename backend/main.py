@@ -205,7 +205,10 @@ async def generate_images(
                 if fmt == "validation":
                     continue
                 
-                # file_map is {'png': ..., 'jpg': ...}
+                # Skip formats that failed compliance (they contain 'error' keys)
+                if "error" in file_map or "png" not in file_map:
+                    continue
+
                 stored_urls = {}
                 
                 for ext, b64_data in file_map.items():
@@ -232,7 +235,151 @@ async def generate_images(
 
     return primary_outputs
 
+# ---------------- COMPLIANCE SCORE (live, no image) ----------------
+@app.post("/compliance-check")
+async def compliance_check(spec: str = Form(...)):
+    """
+    Live 0-100 compliance score for a spec being filled in. Runs structural +
+    copy validation only (no image work) so it's fast enough to call on keystroke.
+    """
+    try:
+        from copy_engine import compliance_score
+        spec_dict = json.loads(spec)
+        return compliance_score(spec_dict)
+    except Exception as e:
+        return {"score": 0, "status": "error", "errors": [str(e)], "warnings": [], "blocking": 1}
+
+
+# ---------------- COMPLIANT COPY SUGGESTIONS ----------------
+@app.post("/suggest-headlines")
+async def suggest_headlines_endpoint(category: str = Form("food"), mood: Optional[str] = Form(None)):
+    """Return compliance-verified headline + subhead ideas for a category/mood."""
+    try:
+        from copy_engine import suggest_headlines
+        return suggest_headlines(category=category, mood=mood)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ---------------- CV IMAGE ANALYSIS ----------------
+@app.post("/cv-analyze")
+async def cv_analyze(image: UploadFile = Form(...)):
+    """
+    Classical-CV analysis of an uploaded image: quality metrics, dominant colours,
+    palette harmony, saliency bounding box, text-region and face detection.
+    Pure OpenCV/NumPy — no GPU or model download required.
+    """
+    try:
+        import cv_core as cc
+        data = await image.read()
+        pil = Image.open(io.BytesIO(data)).convert("RGBA")
+        dcolors = cc.dominant_colors(pil, k=5)
+        return {
+            "quality": cc.image_quality_metrics(pil),
+            "dominant_colors": [c["rgb"] for c in dcolors],
+            "palette_harmony": cc.palette_harmony(dcolors),
+            "salient_bbox": cc.salient_bbox(pil),
+            "busyness": cc.busyness_score(pil),
+            "text_regions": cc.detect_text_regions(pil),
+            "faces": cc.detect_faces(pil),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ---------------- COLOUR-BLINDNESS PREVIEW ----------------
+@app.post("/colorblind-preview")
+async def colorblind_preview(image: UploadFile = Form(...), mode: str = Form("deuteranopia")):
+    """Return a colour-vision-deficiency simulation of the uploaded image (PNG)."""
+    try:
+        import cv_core as cc
+        data = await image.read()
+        pil = Image.open(io.BytesIO(data)).convert("RGB")
+        sim = cc.simulate_colorblindness(pil, mode=mode)
+        buf = io.BytesIO()
+        sim.save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type="image/png")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ---------------- AI GEN EXTENSION ----------------
 @app.post("/ai-generate")
 async def ai_generate_proxy(prompt: str = Form(...)):
-    raise HTTPException(status_code=501, detail="AI image generation is not configured. Set up an image generation API and wire it here.")
+    try:
+        from ai_background_generator import load_sd_pipeline
+        import torch
+        
+        # Load pipeline
+        pipe = load_sd_pipeline()
+        
+        # Generate background using the custom prompt but enforcing universal compliance rules
+        from ai_background_generator import UNIVERSAL_NEGATIVE
+        
+        generator = torch.manual_seed(42) # Deterministic preview seed
+        
+        image = pipe(
+            prompt=prompt,
+            negative_prompt=UNIVERSAL_NEGATIVE,
+            width=512,
+            height=512,
+            num_inference_steps=20,
+            guidance_scale=7.5,
+            generator=generator
+        ).images[0]
+        
+        # Save to bytes
+        img_byte_arr = io.BytesIO()
+        image.save(img_byte_arr, format='PNG')
+        img_byte_arr = img_byte_arr.getvalue()
+        
+        return Response(content=img_byte_arr, media_type="image/png")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/generate-variations")
+async def generate_variations_endpoint(
+    spec: str = Form(...),
+    product_image: UploadFile = Form(...),
+    product_image_2: Optional[UploadFile] = Form(None),
+    product_image_3: Optional[UploadFile] = Form(None),
+    logo_image: UploadFile = Form(...)
+):
+    try:
+        from generate_creatives import generate_variations
+        spec_dict = json.loads(spec)
+
+        product_bytes = await product_image.read()
+        logo_bytes = await logo_image.read()
+        
+        products = []
+        p1 = Image.open(io.BytesIO(product_bytes)).convert("RGBA")
+        products.append(p1)
+        
+        if product_image_2:
+            b2 = await product_image_2.read()
+            p2 = Image.open(io.BytesIO(b2)).convert("RGBA")
+            products.append(p2)
+            
+        if product_image_3:
+            b3 = await product_image_3.read()
+            p3 = Image.open(io.BytesIO(b3)).convert("RGBA")
+            products.append(p3)
+
+        logo = Image.open(io.BytesIO(logo_bytes)).convert("RGBA")
+
+        # Clean logo background once before layout composition
+        if logo:
+            from background_removal import remove_bg
+            logo = remove_bg(logo)
+
+        variations = generate_variations(
+            spec=spec_dict,
+            products=products,
+            logo=logo,
+            n=3
+        )
+        return variations
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { extractSpec, generateImages } from "./api";
+import { extractSpec, generateImages, generateVariations } from "./api";
 import { useAuth } from "./AuthContext";
+import ComplianceMeter from "./ComplianceMeter.jsx";
 import styles from "./styles.js";
 
 export default function Chat({ navigate }) {
@@ -10,7 +11,8 @@ export default function Chat({ navigate }) {
     sub_message: "",
     cta_text: "",
     style: "clean",
-    background_color: "#a8ddef",
+    use_ai_background: true,
+    background_color: "#ffffff",
     badge_color: "#daa520",
     badge_shape: "",
     tesco_tag: "",
@@ -25,6 +27,9 @@ export default function Chat({ navigate }) {
   const [logo, setLogo] = useState(null);
   const [loading, setLoading] = useState(false);
   const [images, setImages] = useState(null);
+
+  const [variationsLoading, setVariationsLoading] = useState(false);
+  const [variations, setVariations] = useState(null);
 
   const [isAlcohol, setIsAlcohol] = useState(false);
   const ALCOHOL_KEYWORDS = [
@@ -53,6 +58,7 @@ export default function Chat({ navigate }) {
     }
     setLoading(true);
     setImages(null);
+    setVariations(null);
 
     const currentData = { ...form, ...overrides };
     if (Object.keys(overrides).length > 0) {
@@ -70,6 +76,10 @@ export default function Chat({ navigate }) {
       if (currentData.confirm_people) spec.confirm_people = true;
       if (currentData.confirm_drinkaware) spec.confirm_drinkaware = true;
 
+      if (currentData.use_ai_background) {
+        spec.background_color = null;
+      }
+
       const outputs = await generateImages(spec, products, logo, token);
       setImages(outputs);
     } catch (e) {
@@ -77,6 +87,35 @@ export default function Chat({ navigate }) {
       alert("Error: " + e.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const getVariations = async () => {
+    if (products.length === 0 || !logo) {
+      alert("Upload at least one product and a logo");
+      return;
+    }
+    setVariationsLoading(true);
+    setVariations(null);
+    setImages(null);
+
+    try {
+      const extractData = new FormData();
+      Object.entries(form).forEach(([k, v]) => extractData.append(k, v));
+
+      const spec = await extractSpec(extractData);
+
+      if (form.use_ai_background) {
+        spec.background_color = null;
+      }
+
+      const results = await generateVariations(spec, products, logo, token);
+      setVariations(results);
+    } catch (e) {
+      console.error(e);
+      alert("Error: " + e.message);
+    } finally {
+      setVariationsLoading(false);
     }
   };
 
@@ -300,28 +339,44 @@ export default function Chat({ navigate }) {
             {/* Customization section */}
             <div style={styles.sectionTitle}>Customization</div>
 
-            <div>
-              <label style={styles.label}>Background Color</label>
-              <div style={styles.colorWrapper}>
-                <input
-                  type="color"
-                  name="background_color"
-                  value={form.background_color}
-                  onChange={handleChange}
-                  style={styles.colorInput}
-                />
-                <span style={styles.colorValue}>{form.background_color}</span>
-                {user && (
-                  <button
-                    title="Save to my colors"
-                    onClick={() => addColor(form.background_color)}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '11px', color: 'var(--text-muted)', padding: '0 4px' }}
-                  >
-                    Save
-                  </button>
-                )}
-              </div>
+            <div style={{ ...styles.fullWidth, display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+              <input
+                type="checkbox"
+                id="toggle-ai-bg"
+                name="use_ai_background"
+                checked={form.use_ai_background}
+                onChange={e => setForm({ ...form, use_ai_background: e.target.checked })}
+                style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+              />
+              <label htmlFor="toggle-ai-bg" style={{ fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                AI Background (Stable Diffusion)
+              </label>
             </div>
+
+            {!form.use_ai_background && (
+              <div>
+                <label style={styles.label}>Background Color</label>
+                <div style={styles.colorWrapper}>
+                  <input
+                    type="color"
+                    name="background_color"
+                    value={form.background_color}
+                    onChange={handleChange}
+                    style={styles.colorInput}
+                  />
+                  <span style={styles.colorValue}>{form.background_color}</span>
+                  {user && (
+                    <button
+                      title="Save to my colors"
+                      onClick={() => addColor(form.background_color)}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '11px', color: 'var(--text-muted)', padding: '0 4px' }}
+                    >
+                      Save
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div>
               <label style={styles.label}>Badge Color</label>
@@ -407,15 +462,38 @@ export default function Chat({ navigate }) {
             )}
 
             <div style={styles.fullWidth}>
+              <ComplianceMeter spec={form} />
+            </div>
+
+            <div style={{ ...styles.fullWidth, display: 'flex', gap: '12px', marginTop: '8px' }}>
               <button
                 id="btn-generate"
-                style={styles.button}
+                style={{ ...styles.button, flex: 1, margin: 0 }}
                 onClick={() => generate()}
-                disabled={loading}
+                disabled={loading || variationsLoading}
               >
                 {loading
                   ? <><div className="spinner" style={{ width: '16px', height: '16px' }} /> Generating...</>
                   : 'Generate Creative'
+                }
+              </button>
+
+              <button
+                id="btn-variations"
+                style={{
+                  ...styles.button,
+                  flex: 1,
+                  margin: 0,
+                  background: 'none',
+                  border: '1.5px solid var(--text-primary)',
+                  color: 'var(--text-primary)'
+                }}
+                onClick={getVariations}
+                disabled={loading || variationsLoading}
+              >
+                {variationsLoading
+                  ? <><div className="spinner" style={{ width: '16px', height: '16px', borderColor: 'var(--text-primary) var(--text-primary) transparent transparent' }} /> Generating...</>
+                  : 'Suggest Variations'
                 }
               </button>
             </div>
@@ -423,9 +501,166 @@ export default function Chat({ navigate }) {
         </div>
       </div>
 
+      {/* ── Variations Suggestions ── */}
+      {variations && (
+        <div style={{ margin: '0 40px 40px' }}>
+          <p style={{ fontFamily: 'var(--font-display)', fontSize: '20px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-primary)', marginBottom: '16px' }}>
+            Suggested Variations
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
+            {variations.map((variant) => {
+              const firstFormat = Object.keys(variant.creatives).find(k => k !== 'validation');
+              const firstCreative = variant.creatives[firstFormat];
+              const imgSrc = firstCreative ? (typeof firstCreative === 'string' ? firstCreative : (firstCreative.png || firstCreative.jpg)) : null;
+
+              return (
+                <div
+                  key={variant.variation_index}
+                  style={{
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '12px',
+                    padding: '20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '12px'
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-muted)' }}>
+                        Variation {variant.variation_index + 1}
+                      </span>
+                      <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '100px', background: 'var(--border)', color: 'var(--text-secondary)' }}>
+                        Seed: {variant.seed}
+                      </span>
+                    </div>
+                    {imgSrc ? (
+                      <img
+                        src={`data:image/png;base64,${imgSrc}`}
+                        style={{ width: '100%', borderRadius: '6px', aspectRatio: '1.91', objectFit: 'cover', border: '1px solid var(--border)' }}
+                        alt={`Variation ${variant.variation_index + 1}`}
+                      />
+                    ) : (
+                      <div style={{ width: '100%', aspectRatio: '1.91', background: 'var(--border)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+                        Validation Failed
+                      </div>
+                    )}
+                  </div>
+                  
+                  <button
+                    style={{
+                      ...styles.button,
+                      margin: 0,
+                      padding: '8px 16px',
+                      fontSize: '12px',
+                      textTransform: 'uppercase',
+                      fontWeight: 600,
+                      letterSpacing: '0.05em'
+                    }}
+                    onClick={() => {
+                      setImages(variant.creatives);
+                      setVariations(null);
+                    }}
+                  >
+                    Use This Variation
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* ── Output ── */}
       {images && (
         <div style={{ margin: '0 40px 60px' }}>
+
+          {/* Mood Engine Details */}
+          {images.validation?.mood && (
+            <div style={{
+              padding: '16px',
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: '8px',
+              marginBottom: '16px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}>
+              <div>
+                <p style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Colour Mood Engine
+                </p>
+                <p style={{ fontSize: '14px', color: 'var(--text-primary)', margin: 0 }}>
+                  Detected Product Mood: <strong style={{ color: '#00539F' }}>{images.validation.mood}</strong>
+                  {images.validation.bg_attempts && (
+                    <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginLeft: '12px' }}>
+                      (AI attempts: {images.validation.bg_attempts})
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              {images.validation.palette && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Palette:</span>
+                  {images.validation.palette.map((color, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        width: '24px',
+                        height: '24px',
+                        borderRadius: '50%',
+                        background: `rgb(${color.join(',')})`,
+                        border: '1.5px solid var(--border-dark)',
+                        boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
+                      }}
+                      title={`RGB(${color.join(',')})`}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Classical CV Insights — quality, harmony, per-format compliance */}
+          {(images.validation?.packshot_quality || images.validation?.palette_harmony || images.validation?.format_compliance) && (
+            <div style={{
+              padding: '16px', background: 'var(--surface)', border: '1px solid var(--border)',
+              borderRadius: '8px', marginBottom: '16px'
+            }}>
+              <p style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: '10px' }}>
+                Computer Vision Insights
+              </p>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                {images.validation.packshot_quality && (
+                  <span style={{ fontSize: '12px', padding: '4px 10px', borderRadius: '100px', background: 'rgba(0,83,159,0.07)', border: '1px solid #BFDBFE', color: '#00539F' }}>
+                    Packshot quality: <strong>{images.validation.packshot_quality.score}/100</strong> ({images.validation.packshot_quality.sharp ? 'sharp' : 'soft'}, {images.validation.packshot_quality.exposure})
+                  </span>
+                )}
+                {images.validation.palette_harmony && (
+                  <span style={{ fontSize: '12px', padding: '4px 10px', borderRadius: '100px', background: 'rgba(16,185,129,0.08)', border: '1px solid #A7F3D0', color: '#047857' }}>
+                    Colour harmony: <strong>{images.validation.palette_harmony.scheme}</strong> ({images.validation.palette_harmony.score}/100)
+                  </span>
+                )}
+              </div>
+              {images.validation.format_compliance && (
+                <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
+                  {Object.entries(images.validation.format_compliance).map(([fmt, res]) => (
+                    <span key={fmt} title={res.pass ? 'Compliant' : (res.errors || []).join('; ')}
+                      style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '6px',
+                        background: res.pass ? 'rgba(16,185,129,0.10)' : 'rgba(220,38,38,0.08)',
+                        border: `1px solid ${res.pass ? '#A7F3D0' : '#FECACA'}`,
+                        color: res.pass ? '#047857' : '#B91C1C' }}>
+                      {res.pass ? '✓' : '✕'} {fmt}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* CNN Classifier result */}
           {images.validation?.category && (
