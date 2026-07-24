@@ -119,3 +119,20 @@ export async function generateVariations(spec, productFiles, logoFile, token) {
 
   return await res.json();
 }
+
+export async function removeBgApi(imageFile) {
+  const formData = new FormData();
+  formData.append("image", imageFile);
+
+  const res = await fetch(`${API_BASE}/remove-bg`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!res.ok) {
+    throw new Error("Background removal failed");
+  }
+
+  return await res.blob();
+}
+

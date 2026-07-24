@@ -3,6 +3,8 @@ import { extractSpec, generateImages, generateVariations } from "./api";
 import { useAuth } from "./AuthContext";
 import ComplianceMeter from "./ComplianceMeter.jsx";
 import styles from "./styles.js";
+import ImageEditorModal from "./ImageEditorModal.jsx";
+
 
 export default function Chat({ navigate }) {
   const { token, addColor, user } = useAuth();
@@ -27,6 +29,12 @@ export default function Chat({ navigate }) {
   const [logo, setLogo] = useState(null);
   const [loading, setLoading] = useState(false);
   const [images, setImages] = useState(null);
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingImage, setEditingImage] = useState(null);
+  const [editingType, setEditingType] = useState(""); // "product" | "logo"
+  const [editingIndex, setEditingIndex] = useState(-1); // for products
+
 
   const [variationsLoading, setVariationsLoading] = useState(false);
   const [variations, setVariations] = useState(null);
@@ -242,7 +250,7 @@ export default function Chat({ navigate }) {
                 Preview
               </p>
               <div style={styles.previewGrid}>
-                {products.map((prod, idx) => (
+                 {products.map((prod, idx) => (
                   <div key={idx} style={styles.previewCard}>
                     <span style={styles.previewBadge}>Pack {idx + 1}</span>
                     <img src={URL.createObjectURL(prod)} style={styles.previewThumb} alt={`Product ${idx + 1}`} />
@@ -252,6 +260,34 @@ export default function Chat({ navigate }) {
                     >
                       x
                     </button>
+                    <button
+                      style={{
+                        position: 'absolute',
+                        bottom: '6px',
+                        right: '6px',
+                        background: '#111',
+                        color: '#fff',
+                        border: 'none',
+                        borderRadius: '50%',
+                        width: '18px',
+                        height: '18px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '9px',
+                        fontWeight: 700,
+                      }}
+                      title="Edit Image"
+                      onClick={() => {
+                        setEditingImage(prod);
+                        setEditingType("product");
+                        setEditingIndex(idx);
+                        setEditorOpen(true);
+                      }}
+                    >
+                      ✎
+                    </button>
                   </div>
                 ))}
                 {logo && (
@@ -259,8 +295,37 @@ export default function Chat({ navigate }) {
                     <span style={styles.previewBadge}>Logo</span>
                     <img src={URL.createObjectURL(logo)} style={styles.previewThumb} alt="Logo" />
                     <button style={styles.removeBtn} onClick={() => setLogo(null)}>x</button>
+                    <button
+                      style={{
+                        position: 'absolute',
+                        bottom: '6px',
+                        right: '6px',
+                        background: '#111',
+                        color: '#fff',
+                        border: 'none',
+                        borderRadius: '50%',
+                        width: '18px',
+                        height: '18px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '9px',
+                        fontWeight: 700,
+                      }}
+                      title="Edit Image"
+                      onClick={() => {
+                        setEditingImage(logo);
+                        setEditingType("logo");
+                        setEditingIndex(-1);
+                        setEditorOpen(true);
+                      }}
+                    >
+                      ✎
+                    </button>
                   </div>
                 )}
+
               </div>
             </div>
           )}
@@ -778,6 +843,26 @@ export default function Chat({ navigate }) {
           </div>
         </div>
       )}
+
+      <ImageEditorModal
+        isOpen={editorOpen}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditingImage(null);
+        }}
+        imageFile={editingImage}
+        onSave={(newFile) => {
+          if (editingType === "product") {
+            setProducts((prev) => {
+              const updated = [...prev];
+              updated[editingIndex] = newFile;
+              return updated;
+            });
+          } else if (editingType === "logo") {
+            setLogo(newFile);
+          }
+        }}
+      />
     </div>
   );
 }

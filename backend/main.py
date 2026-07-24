@@ -303,6 +303,23 @@ async def colorblind_preview(image: UploadFile = Form(...), mode: str = Form("de
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ---------------- REMOVE BACKGROUND ----------------
+@app.post("/remove-bg")
+async def remove_background_endpoint(image: UploadFile = Form(...)):
+    """Exposes backend's remove_bg (neural or fallback) to the user."""
+    try:
+        from background_removal import remove_bg
+        data = await image.read()
+        pil = Image.open(io.BytesIO(data)).convert("RGBA")
+        result = remove_bg(pil)
+        buf = io.BytesIO()
+        result.save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type="image/png")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
 # ---------------- AI GEN EXTENSION ----------------
 @app.post("/ai-generate")
 async def ai_generate_proxy(prompt: str = Form(...)):
