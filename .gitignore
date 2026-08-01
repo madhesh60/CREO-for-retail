@@ -16,3 +16,8 @@ node_modules/
 k8s/secrets.yaml
 .vercel
 *.log
+# Large binary files
+*.exe
+*.msi
+*.dmg
+*.pkg
