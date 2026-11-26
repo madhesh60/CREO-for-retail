@@ -1,0 +1,19 @@
+# CREO backend - optional generative AI / neural stack.
+# Everything in the pipeline degrades gracefully when these are absent:
+#   torch + torchvision  -> CNN packshot classifier (alcohol / food / beverage / personal care)
+#   diffusers + friends  -> Stable Diffusion v1.5 background generation
+#   rembg                -> U^2-Net neural background removal (downloads ~170 MB model on first run)
+#   easyocr              -> optional OCR text detection on generated backgrounds
+#
+# CPU-only PyTorch wheels (much smaller) can be installed with:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+
+torch>=2.1
+torchvision>=0.16
+diffusers>=0.27
+transformers>=4.38
+accelerate>=0.27
+huggingface_hub>=0.20
+rembg>=2.0.50
+onnxruntime>=1.16
+easyocr>=1.7

@@ -1,16 +1,36 @@
-# React + Vite
+# CREO frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + Vite client for the CREO backend. No CSS framework and no router
+dependency: styles live in `src/styles.js` + `src/index.css`, routing is a tiny
+hash router (`#/gallery`, `#/share/<batch>`), so review links work on any static
+host.
 
-Currently, two official plugins are available:
+```
+src/
+├── api.js                 single HTTP client (base URL from VITE_API_URL)
+├── auth/                  AuthProvider + useAuth (JWT in localStorage)
+├── hooks/                 useHashRoute, useObjectUrl
+├── lib/spec.js            pure form -> spec helpers (unit-tested)
+├── components/            AssetPanel, BriefForm, ResultsPanel, ComplianceMeter,
+│                          ComplianceAudit, VariationsGrid, PaletteBar, FormatPicker,
+│                          ImageEditorModal, ui primitives
+└── pages/                 Workspace, Gallery, Share, AIStudio, Docs, Login, Register
+```
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Develop
 
-## React Compiler
+```bash
+npm ci
+cp .env.example .env        # point VITE_API_URL at your backend
+npm run dev                 # http://localhost:5173
+npm run lint
+npm test
+npm run build               # dist/
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Container
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```bash
+docker build -t creo-frontend --build-arg VITE_API_URL=http://localhost:8000 .
+docker run -p 3000:3000 creo-frontend
+```

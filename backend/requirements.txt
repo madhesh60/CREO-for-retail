@@ -1,0 +1,20 @@
+# CREO backend - core runtime dependencies (CPU only, no GPU required).
+# Install the optional AI stack with: pip install -r requirements-ai.txt
+
+fastapi>=0.110,<1.0
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+pydantic[email]>=2.5,<3.0
+python-dotenv>=1.0
+
+# Imaging + classical computer vision
+pillow>=10.2
+numpy>=1.26
+opencv-python-headless>=4.9
+scikit-learn>=1.3
+
+# Accounts, saved palettes, cloud gallery (MongoDB)
+motor>=3.3
+python-jose[cryptography]>=3.3
+passlib>=1.7.4
+bcrypt==3.2.0

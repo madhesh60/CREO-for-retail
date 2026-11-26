@@ -1,23 +1,51 @@
-# Python virtual environment
-backend/venv/
-backend/.env
-AD-generator/.env
+# ── Python ──────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
 venv/
 .venv/
-__pycache__/
-*.pyc
+backend/venv/
 
-
-# Node dependencies
+# ── Node ────────────────────────────────────────────────────────────────────
 node_modules/
+frontend/dist/
+frontend/coverage/
 
-# Environment variables
+# ── Environment / secrets ───────────────────────────────────────────────────
 .env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
 k8s/secrets.yaml
 .vercel
+
+# ── Runtime artefacts ───────────────────────────────────────────────────────
+backend/assets/generated/
+backend/test_outputs/
 *.log
-# Large binary files
+logs/
+
+# ── Editors / OS ────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ── Large binaries that must never be committed ─────────────────────────────
 *.exe
 *.msi
 *.dmg
 *.pkg
+*.safetensors
+*.ckpt
+
+# ── Test artefacts ──────────────────────────────────────────────────────────
+backend/tests/_generated/

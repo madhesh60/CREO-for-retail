@@ -1,0 +1,531 @@
+{
+  "generated_at": "2026-11-15T16:53:13.161369+00:00",
+  "engine": {
+    "name": "CREO - AI Retail Creative Studio",
+    "version": "1.0.0"
+  },
+  "overall_pass": true,
+  "stage": "complete",
+  "content_gate": {
+    "errors": [],
+    "warnings": [],
+    "issues": [],
+    "category": "alcohol",
+    "category_confidence": 68.0,
+    "alcohol": true
+  },
+  "mood": "warm",
+  "palette": [
+    [
+      167,
+      162,
+      48
+    ],
+    [
+      216,
+      212,
+      212
+    ],
+    [
+      107,
+      92,
+      34
+    ]
+  ],
+  "background_source": "mood_gradient",
+  "design_score": 92,
+  "formats": {
+    "facebook_feed": {
+      "pass": true,
+      "errors": [],
+      "checks": [
+        {
+          "rule": "Social safe zones empty",
+          "code": "E006",
+          "source": "Appendix B \u00a74 Social safe zone",
+          "pass": true,
+          "measured": "no content in exclusion zones",
+          "threshold": "not applicable",
+          "detail": ""
+        },
+        {
+          "rule": "Value tile position and no overlap",
+          "code": "E014",
+          "source": "Appendix B \u00a73 Value tile overlap",
+          "pass": true,
+          "measured": "match 1.0",
+          "threshold": "match >= 0.70, within 10px, no overlap",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: headline",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.31:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: subhead",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.11:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: tesco_tag",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.01:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Logo present and prominent",
+          "code": "E003",
+          "source": "Appendix B \u00a73 Mandatory structure",
+          "pass": true,
+          "measured": "match 1.0 / 1.11% of area",
+          "threshold": "match >= 0.70, within 15px",
+          "detail": ""
+        },
+        {
+          "rule": "Minimum font size",
+          "code": "E007",
+          "source": "Appendix B \u00a76 Minimum font size",
+          "pass": true,
+          "measured": "smallest 30px",
+          "threshold": ">= 20px",
+          "detail": ""
+        },
+        {
+          "rule": "Drinkaware lock-up present, sized and legible",
+          "code": "E001",
+          "source": "Appendix B \u00a71 Alcohol - Drinkaware lock-up",
+          "pass": true,
+          "measured": "75px tall, 9.41:1",
+          "threshold": ">= 20px, black or white, >= 4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Export under 500 KB (PNG and JPEG)",
+          "code": "E015",
+          "source": "Brief - exports must be under 500 KB",
+          "pass": true,
+          "measured": "png 451.5 KB / jpg 138.9 KB",
+          "threshold": "<= 500 KB each",
+          "detail": ""
+        }
+      ],
+      "design": {
+        "design_score": 91,
+        "breakdown": {
+          "balance": {
+            "score": 81.1,
+            "weight": 0.25,
+            "centre_of_mass": [
+              0.477,
+              0.562
+            ]
+          },
+          "breathing": {
+            "score": 100.0,
+            "weight": 0.2,
+            "busyness": 0.234,
+            "edge_density": 0.0171
+          },
+          "hierarchy": {
+            "score": 100.0,
+            "weight": 0.2,
+            "headline/subhead": 1.67,
+            "subhead/tag": 1.5
+          },
+          "harmony": {
+            "score": 92.0,
+            "weight": 0.15,
+            "scheme": "analogous"
+          },
+          "legibility": {
+            "score": 85.0,
+            "weight": 0.2,
+            "min_contrast": 6.01
+          }
+        },
+        "verdict": "Agency-grade"
+      }
+    },
+    "instagram_post": {
+      "pass": true,
+      "errors": [],
+      "checks": [
+        {
+          "rule": "Social safe zones empty",
+          "code": "E006",
+          "source": "Appendix B \u00a74 Social safe zone",
+          "pass": true,
+          "measured": "no content in exclusion zones",
+          "threshold": "not applicable",
+          "detail": ""
+        },
+        {
+          "rule": "Value tile position and no overlap",
+          "code": "E014",
+          "source": "Appendix B \u00a73 Value tile overlap",
+          "pass": true,
+          "measured": "match 1.0",
+          "threshold": "match >= 0.70, within 10px, no overlap",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: headline",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.31:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: subhead",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.16:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: tesco_tag",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.05:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Logo present and prominent",
+          "code": "E003",
+          "source": "Appendix B \u00a73 Mandatory structure",
+          "pass": true,
+          "measured": "match 1.0 / 2.12% of area",
+          "threshold": "match >= 0.70, within 15px",
+          "detail": ""
+        },
+        {
+          "rule": "Minimum font size",
+          "code": "E007",
+          "source": "Appendix B \u00a76 Minimum font size",
+          "pass": true,
+          "measured": "smallest 20px",
+          "threshold": ">= 20px",
+          "detail": ""
+        },
+        {
+          "rule": "Drinkaware lock-up present, sized and legible",
+          "code": "E001",
+          "source": "Appendix B \u00a71 Alcohol - Drinkaware lock-up",
+          "pass": true,
+          "measured": "43px tall, 9.45:1",
+          "threshold": ">= 20px, black or white, >= 4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Export under 500 KB (PNG and JPEG)",
+          "code": "E015",
+          "source": "Brief - exports must be under 500 KB",
+          "pass": true,
+          "measured": "png 294.5 KB / jpg 89.2 KB",
+          "threshold": "<= 500 KB each",
+          "detail": ""
+        }
+      ],
+      "design": {
+        "design_score": 93,
+        "breakdown": {
+          "balance": {
+            "score": 88.1,
+            "weight": 0.25,
+            "centre_of_mass": [
+              0.469,
+              0.473
+            ]
+          },
+          "breathing": {
+            "score": 100.0,
+            "weight": 0.2,
+            "busyness": 0.244,
+            "edge_density": 0.0197
+          },
+          "hierarchy": {
+            "score": 100.0,
+            "weight": 0.2,
+            "headline/subhead": 1.65,
+            "subhead/tag": 1.3
+          },
+          "harmony": {
+            "score": 92.0,
+            "weight": 0.15,
+            "scheme": "analogous"
+          },
+          "legibility": {
+            "score": 85.0,
+            "weight": 0.2,
+            "min_contrast": 6.05
+          }
+        },
+        "verdict": "Agency-grade"
+      }
+    },
+    "instagram_portrait": {
+      "pass": true,
+      "errors": [],
+      "checks": [
+        {
+          "rule": "Social safe zones empty",
+          "code": "E006",
+          "source": "Appendix B \u00a74 Social safe zone",
+          "pass": true,
+          "measured": "no content in exclusion zones",
+          "threshold": "not applicable",
+          "detail": ""
+        },
+        {
+          "rule": "Value tile position and no overlap",
+          "code": "E014",
+          "source": "Appendix B \u00a73 Value tile overlap",
+          "pass": true,
+          "measured": "match 1.0",
+          "threshold": "match >= 0.70, within 10px, no overlap",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: headline",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.31:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: subhead",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.11:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: tesco_tag",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.06:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Logo present and prominent",
+          "code": "E003",
+          "source": "Appendix B \u00a73 Mandatory structure",
+          "pass": true,
+          "measured": "match 1.0 / 0.89% of area",
+          "threshold": "match >= 0.70, within 15px",
+          "detail": ""
+        },
+        {
+          "rule": "Minimum font size",
+          "code": "E007",
+          "source": "Appendix B \u00a76 Minimum font size",
+          "pass": true,
+          "measured": "smallest 37px",
+          "threshold": ">= 20px",
+          "detail": ""
+        },
+        {
+          "rule": "Drinkaware lock-up present, sized and legible",
+          "code": "E001",
+          "source": "Appendix B \u00a71 Alcohol - Drinkaware lock-up",
+          "pass": true,
+          "measured": "94px tall, 9.66:1",
+          "threshold": ">= 20px, black or white, >= 4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Export under 500 KB (PNG and JPEG)",
+          "code": "E015",
+          "source": "Brief - exports must be under 500 KB",
+          "pass": true,
+          "measured": "png 453.8 KB / jpg 170.5 KB",
+          "threshold": "<= 500 KB each",
+          "detail": ""
+        }
+      ],
+      "design": {
+        "design_score": 91,
+        "breakdown": {
+          "balance": {
+            "score": 81.7,
+            "weight": 0.25,
+            "centre_of_mass": [
+              0.483,
+              0.562
+            ]
+          },
+          "breathing": {
+            "score": 100.0,
+            "weight": 0.2,
+            "busyness": 0.223,
+            "edge_density": 0.0155
+          },
+          "hierarchy": {
+            "score": 100.0,
+            "weight": 0.2,
+            "headline/subhead": 1.68,
+            "subhead/tag": 1.51
+          },
+          "harmony": {
+            "score": 92.0,
+            "weight": 0.15,
+            "scheme": "analogous"
+          },
+          "legibility": {
+            "score": 85.0,
+            "weight": 0.2,
+            "min_contrast": 6.06
+          }
+        },
+        "verdict": "Agency-grade"
+      }
+    },
+    "instagram_story": {
+      "pass": true,
+      "errors": [],
+      "checks": [
+        {
+          "rule": "Social safe zones empty",
+          "code": "E006",
+          "source": "Appendix B \u00a74 Social safe zone",
+          "pass": true,
+          "measured": "no content in exclusion zones",
+          "threshold": "top 200px / bottom 250px",
+          "detail": ""
+        },
+        {
+          "rule": "Value tile position and no overlap",
+          "code": "E014",
+          "source": "Appendix B \u00a73 Value tile overlap",
+          "pass": true,
+          "measured": "match 1.0",
+          "threshold": "match >= 0.70, within 10px, no overlap",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: headline",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.51:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: subhead",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.26:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "WCAG AA contrast: tesco_tag",
+          "code": "E008",
+          "source": "Appendix B \u00a76 WCAG AA contrast",
+          "pass": true,
+          "measured": "6.2:1",
+          "threshold": "4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Logo present and prominent",
+          "code": "E003",
+          "source": "Appendix B \u00a73 Mandatory structure",
+          "pass": true,
+          "measured": "match 1.0 / 0.63% of area",
+          "threshold": "match >= 0.70, within 15px",
+          "detail": ""
+        },
+        {
+          "rule": "Minimum font size",
+          "code": "E007",
+          "source": "Appendix B \u00a76 Minimum font size",
+          "pass": true,
+          "measured": "smallest 53px",
+          "threshold": ">= 20px",
+          "detail": ""
+        },
+        {
+          "rule": "Drinkaware lock-up present, sized and legible",
+          "code": "E001",
+          "source": "Appendix B \u00a71 Alcohol - Drinkaware lock-up",
+          "pass": true,
+          "measured": "134px tall, 10.42:1",
+          "threshold": ">= 20px, black or white, >= 4.5:1",
+          "detail": ""
+        },
+        {
+          "rule": "Export under 500 KB (PNG and JPEG)",
+          "code": "E015",
+          "source": "Brief - exports must be under 500 KB",
+          "pass": true,
+          "measured": "png 434.4 KB / jpg 232.0 KB",
+          "threshold": "<= 500 KB each",
+          "detail": ""
+        }
+      ],
+      "design": {
+        "design_score": 93,
+        "breakdown": {
+          "balance": {
+            "score": 89.1,
+            "weight": 0.25,
+            "centre_of_mass": [
+              0.483,
+              0.534
+            ]
+          },
+          "breathing": {
+            "score": 100.0,
+            "weight": 0.2,
+            "busyness": 0.214,
+            "edge_density": 0.014
+          },
+          "hierarchy": {
+            "score": 100.0,
+            "weight": 0.2,
+            "headline/subhead": 1.68,
+            "subhead/tag": 1.51
+          },
+          "harmony": {
+            "score": 92.0,
+            "weight": 0.15,
+            "scheme": "analogous"
+          },
+          "legibility": {
+            "score": 85.0,
+            "weight": 0.2,
+            "min_contrast": 6.2
+          }
+        },
+        "verdict": "Agency-grade"
+      }
+    }
+  }
+}

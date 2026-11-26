@@ -1,155 +1,233 @@
+"""
+classify_packshot.py - CNN product classifier (alcohol / beverage / food / personal_care).
+
+A ResNet-18 fine-tuned on the creo_dataset (see notebooks/creo_classifier_training.ipynb).
+If the trained weights are missing we fall back to ImageNet ResNet-18 and map its
+1000 classes onto our four categories with keyword rules. PyTorch is imported
+lazily so the rest of the backend never depends on it.
+"""
+
+from __future__ import annotations
+
+import logging
 import os
-import cv2
-import torch
-import torch.nn as nn
-from torchvision import transforms, models
-from torchvision.models import ResNet18_Weights
-from PIL import Image
+from importlib.util import find_spec
+
 import numpy as np
+from PIL import Image
 
-CATEGORIES = ['alcohol', 'beverage', 'food', 'personal_care']
+logger = logging.getLogger(__name__)
 
-# Keyword-based mapping for ImageNet categories to broad categories
-def map_imagenet_to_creo(label):
+CATEGORIES = ["alcohol", "beverage", "food", "personal_care"]
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_MODEL_PATH = os.path.join(BASE_DIR, "packshot_classifier.pth")
+
+_ALCOHOL_KWS = [
+    "beer",
+    "wine",
+    "whiskey",
+    "whisky",
+    "spirit",
+    "champagne",
+    "prosecco",
+    "ale",
+    "cider",
+    "lager",
+    "gin",
+    "vodka",
+    "liqueur",
+    "absinthe",
+    "goblet",
+    "wineglass",
+    "decanter",
+]
+_BEVERAGE_KWS = [
+    "pop bottle",
+    "soda bottle",
+    "water bottle",
+    "juice",
+    "milk",
+    "tea",
+    "coffee",
+    "espresso",
+    "mug",
+    "cup",
+    "teapot",
+    "beaker",
+    "pitcher",
+    "water jug",
+]
+_PERSONAL_CARE_KWS = [
+    "soap",
+    "shampoo",
+    "lotion",
+    "perfume",
+    "cream",
+    "gel",
+    "toothpaste",
+    "toothbrush",
+    "makeup",
+    "lipstick",
+    "deodorant",
+    "hairspray",
+    "razor",
+    "sunscreen",
+]
+_FOOD_KWS = [
+    "banana",
+    "apple",
+    "orange",
+    "cereal",
+    "cookie",
+    "pizza",
+    "pretzel",
+    "hotdog",
+    "bagel",
+    "meat",
+    "fruit",
+    "vegetable",
+    "bread",
+    "chocolate",
+    "candy",
+    "ice cream",
+    "cake",
+    "pie",
+    "doughnut",
+    "bun",
+    "sandwich",
+    "pasta",
+    "noodle",
+    "sauce",
+    "soup",
+    "cheese",
+    "strawberry",
+    "pineapple",
+    "lemon",
+    "fig",
+    "grape",
+    "peach",
+    "pomegranate",
+    "guacamole",
+    "plate",
+    "dish",
+]
+
+
+def classifier_available() -> bool:
+    return find_spec("torch") is not None and find_spec("torchvision") is not None
+
+
+def map_imagenet_to_creo(label: str) -> str:
+    """Map an ImageNet class label onto a CREO category (or 'other')."""
     label_lower = label.lower()
-    
-    # 1. Alcohol
-    alcohol_kws = ["beer", "wine", "whiskey", "whisky", "spirit", "champagne", 
-                   "prosecco", "ale", "cider", "lager", "gin", "vodka", "liqueur", 
-                   "absinthe", "goblet", "wineglass", "decanter"]
-    if any(kw in label_lower for kw in alcohol_kws):
+    if any(kw in label_lower for kw in _ALCOHOL_KWS):
         return "alcohol"
-        
-    # 2. Beverage (non-alcohol)
-    beverage_kws = ["pop bottle", "soda bottle", "water bottle", "juice", "milk", 
-                    "tea", "coffee", "espresso", "mug", "cup", "teapot", "beaker",
-                    "pitcher", "water jug"]
-    if any(kw in label_lower for kw in beverage_kws):
+    if any(kw in label_lower for kw in _BEVERAGE_KWS):
         return "beverage"
-        
-    # 3. Personal Care
-    personal_care_kws = ["soap", "shampoo", "lotion", "perfume", "cream", "gel", 
-                         "toothpaste", "toothbrush", "makeup", "lipstick", 
-                         "deodorant", "hairspray", "razor", "sunscreen"]
-    if any(kw in label_lower for kw in personal_care_kws):
+    if any(kw in label_lower for kw in _PERSONAL_CARE_KWS):
         return "personal_care"
-        
-    # 4. Food
-    food_kws = ["banana", "apple", "orange", "cereal", "cookie", "pizza", "pretzel", 
-                "hotdog", "bagel", "meat", "fruit", "vegetable", "bread", "chocolate", 
-                "candy", "ice cream", "cake", "pie", "doughnut", "bun", "sandwich", 
-                "pasta", "noodle", "sauce", "soup", "cheese", "strawberry", "pineapple",
-                "lemon", "fig", "grape", "peach", "pomegranate", "guacamole", "plate", "dish"]
-    if any(kw in label_lower for kw in food_kws):
+    if any(kw in label_lower for kw in _FOOD_KWS):
         return "food"
-        
-    # Default fallback
     return "other"
+
 
 _model = None
 
-def load_model(model_path=None):
+
+def load_model(model_path: str | None = None):
+    """Load (and cache) the classifier. Custom weights first, ImageNet fallback second."""
     global _model
     if _model is not None:
         return _model
-        
-    if model_path is None:
-        # Default path
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        model_path = os.path.join(base_dir, 'packshot_classifier.pth')
-        
+
+    import torch
+    import torch.nn as nn
+    from torchvision import models
+    from torchvision.models import ResNet18_Weights
+
+    model_path = model_path or DEFAULT_MODEL_PATH
     if os.path.exists(model_path):
-        print(f"Loading custom trained model from {model_path}...")
         try:
-            # We initialize ResNet18 without pre-trained weights for loading custom state dict
-            _model = models.resnet18(weights=None)
-            _model.fc = nn.Linear(512, len(CATEGORIES))
-            _model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
-            _model.custom_trained = True
-            print("Successfully loaded custom state dict!")
-        except Exception as e:
-            print(f"Failed to load custom model weights: {e}. Falling back to default ImageNet...")
-            _model = None
-            
+            model = models.resnet18(weights=None)
+            model.fc = nn.Linear(512, len(CATEGORIES))
+            # weights_only=True refuses pickled code: only tensors are deserialised.
+            state = torch.load(model_path, map_location="cpu", weights_only=True)
+            model.load_state_dict(state)
+            model.custom_trained = True
+            logger.info("Loaded fine-tuned packshot classifier from %s", model_path)
+            _model = model
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Could not load custom classifier weights (%s); using ImageNet fallback.", exc
+            )
+
     if _model is None:
-        print("Using pre-trained ImageNet ResNet18 model...")
-        _model = models.resnet18(weights=ResNet18_Weights.DEFAULT)
-        _model.custom_trained = False
-        
+        model = models.resnet18(weights=ResNet18_Weights.DEFAULT)
+        model.custom_trained = False
+        _model = model
+        logger.info("Using ImageNet ResNet-18 with keyword mapping as classifier fallback.")
+
     _model.eval()
     return _model
 
-def classify_packshot_image(image_obj, model_path=None):
-    """
-    Classifies a packshot image into one of our 5 target classes.
-    image_obj can be a filepath, PIL Image, or numpy array.
-    """
-    model = load_model(model_path)
-    
-    # Image preprocessing
-    prepare = transforms.Compose([
-        transforms.Resize((224, 224)),
-        transforms.ToTensor(),
-        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
-    ])
-    
-    # Standardize image formats to PIL Image
+
+def _to_pil(image_obj) -> Image.Image:
     if isinstance(image_obj, str):
-        img = Image.open(image_obj).convert('RGB')
-    elif isinstance(image_obj, np.ndarray):
-        img = Image.fromarray(cv2.cvtColor(image_obj, cv2.COLOR_BGR2RGB) if len(image_obj.shape) == 3 and image_obj.shape[2] == 3 else image_obj).convert('RGB')
-    elif hasattr(image_obj, 'resize'):
-        img = image_obj.convert('RGB')
-    else:
-        # File-like object (bytes)
-        img = Image.open(image_obj).convert('RGB')
-        
-    tensor = prepare(img).unsqueeze(0)
-    
+        return Image.open(image_obj).convert("RGB")
+    if isinstance(image_obj, np.ndarray):
+        import cv2
+
+        if image_obj.ndim == 3 and image_obj.shape[2] == 3:
+            return Image.fromarray(cv2.cvtColor(image_obj, cv2.COLOR_BGR2RGB)).convert("RGB")
+        return Image.fromarray(image_obj).convert("RGB")
+    if hasattr(image_obj, "convert"):
+        return image_obj.convert("RGB")
+    return Image.open(image_obj).convert("RGB")
+
+
+def classify_packshot_image(image_obj, model_path: str | None = None) -> dict:
+    """
+    Classify a packshot (path, PIL image, numpy BGR array or file-like).
+    Returns {"category", "confidence", "requires_drinkaware", "all_scores"}.
+    """
+    import torch
+    from torchvision import transforms
+    from torchvision.models import ResNet18_Weights
+
+    model = load_model(model_path)
+    prepare = transforms.Compose(
+        [
+            transforms.Resize((224, 224)),
+            transforms.ToTensor(),
+            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+        ]
+    )
+    tensor = prepare(_to_pil(image_obj)).unsqueeze(0)
+
     with torch.no_grad():
-        output = model(tensor)
-        probabilities = torch.softmax(output, dim=1)[0]
-        
-        if getattr(model, 'custom_trained', False):
-            # Custom 5-class classifier outputs
-            predicted_index = torch.argmax(probabilities).item()
-            predicted_category = CATEGORIES[predicted_index]
-            confidence = probabilities[predicted_index].item() * 100
-            
+        probabilities = torch.softmax(model(tensor), dim=1)[0]
+
+        if getattr(model, "custom_trained", False):
+            idx = int(torch.argmax(probabilities).item())
+            category = CATEGORIES[idx]
+            confidence = probabilities[idx].item() * 100
             all_scores = {
-                cat: round(probabilities[i].item() * 100, 1)
-                for i, cat in enumerate(CATEGORIES)
+                cat: round(probabilities[i].item() * 100, 1) for i, cat in enumerate(CATEGORIES)
             }
         else:
-            # Pretrained ImageNet outputs: map 1000 classes to 5 target classes
-            weights = ResNet18_Weights.DEFAULT
-            imagenet_categories = weights.meta["categories"]
-            
-            category_probs = {cat: 0.0 for cat in CATEGORIES + ['other']}
+            labels = ResNet18_Weights.DEFAULT.meta["categories"]
+            bucket = {cat: 0.0 for cat in CATEGORIES + ["other"]}
             for i, prob in enumerate(probabilities):
-                label = imagenet_categories[i]
-                target_cat = map_imagenet_to_creo(label)
-                category_probs[target_cat] += prob.item()
-                
-            # Normalize the mapped probabilities
-            total_prob = sum(category_probs.values())
-            if total_prob > 0:
-                for k in category_probs:
-                    category_probs[k] /= total_prob
-                    
-            best_cat = max(category_probs, key=category_probs.get)
-            confidence = category_probs[best_cat] * 100
-            
-            # Map 'other' to our display outputs or return it. Let's return only the top 5
-            all_scores = {
-                cat: round(category_probs[cat] * 100, 1)
-                for cat in CATEGORIES
-            }
-            predicted_category = best_cat
-            
+                bucket[map_imagenet_to_creo(labels[i])] += prob.item()
+            total = sum(bucket.values()) or 1.0
+            bucket = {k: v / total for k, v in bucket.items()}
+            category = max(bucket, key=bucket.get)
+            confidence = bucket[category] * 100
+            all_scores = {cat: round(bucket[cat] * 100, 1) for cat in CATEGORIES}
+
     return {
-        "category": predicted_category,
+        "category": category,
         "confidence": round(confidence, 1),
-        "requires_drinkaware": predicted_category == "alcohol",
-        "all_scores": all_scores
+        "requires_drinkaware": category == "alcohol",
+        "all_scores": all_scores,
     }

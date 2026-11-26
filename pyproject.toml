@@ -1,0 +1,50 @@
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["notebooks", "creo_dataset", "frontend"]
+
+[tool.ruff.lint]
+# E/W pycodestyle, F pyflakes, I isort, B bugbear, UP pyupgrade, SIM simplify
+select = ["E", "W", "F", "I", "B", "UP", "SIM"]
+ignore = [
+  "E501",   # line length is handled by the formatter
+  "B008",   # FastAPI uses function calls (Depends/Form) in defaults by design
+  "B904",   # raise-from inside except is noisy when translating to HTTP errors
+  "B007",   # unused loop variables are fine in CV loops
+  "SIM102", # nested ifs are often clearer in rule logic
+  "SIM105", # try/except/pass is clearer than contextlib.suppress in CV fallbacks
+  "SIM108", # ternaries are not always clearer
+  "SIM103", # returning the condition directly is not always clearer
+  "UP007",  # keep Optional[] / Union[] for readability
+  "UP035",  # typing imports are fine
+  "UP006",  # keep typing generics
+  "UP045",  # keep Optional
+  "UP031",  # keep % formatting where used
+  "E741",   # l1/l2 in luminance maths
+]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+  "ai_background_generator", "auth", "autopilot", "background_generator", "background_removal",
+  "campaign_pack", "classify_packshot", "compliance_rules", "composer", "config", "copy_engine",
+  "cv_core", "database", "exporter", "formats", "gallery", "generate_creatives",
+  "gradient_generator", "layout_scoring", "main", "metrics", "models", "mood_engine", "tests",
+  "validator",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
+addopts = "-ra --strict-markers"
+markers = [
+  "slow: end-to-end pipeline tests that render full creatives",
+  "needs_torch: tests that require PyTorch to be installed",
+]
+filterwarnings = [
+  "ignore::DeprecationWarning",
+  "ignore::UserWarning",
+]

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tests/
+test_outputs/
+assets/generated/
+.env
+venv/
+.venv/
+*.log

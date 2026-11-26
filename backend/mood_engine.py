@@ -41,10 +41,14 @@ Usage
   style   = MOOD_STYLES[mood]
 """
 
-import numpy as np
+import logging
+
 import cv2
+import numpy as np
 from PIL import Image
 from sklearn.cluster import KMeans
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -60,44 +64,44 @@ from sklearn.cluster import KMeans
 MOOD_STYLES: dict = {
     "warm": {
         "prompt": "warm golden amber sunset gradient, cosy retail backdrop",
-        "bg_top":    (255, 235, 195),   # pale peach / cream
-        "bg_bottom": (230, 150,  60),   # deep amber
+        "bg_top": (255, 235, 195),  # pale peach / cream
+        "bg_bottom": (230, 150, 60),  # deep amber
         "text_hint": "dark",
     },
     "fresh": {
         "prompt": "fresh clean green nature gradient, healthy lifestyle backdrop",
-        "bg_top":    (225, 245, 220),   # very pale green
-        "bg_bottom": (100, 190, 120),   # medium leaf green
+        "bg_top": (225, 245, 220),  # very pale green
+        "bg_bottom": (100, 190, 120),  # medium leaf green
         "text_hint": "dark",
     },
     "cool": {
         "prompt": "cool icy blue aqua gradient, clean refreshing retail backdrop",
-        "bg_top":    (215, 235, 250),   # very pale sky blue
-        "bg_bottom": (100, 170, 220),   # medium steel blue
+        "bg_top": (215, 235, 250),  # very pale sky blue
+        "bg_bottom": (100, 170, 220),  # medium steel blue
         "text_hint": "dark",
     },
     "premium": {
         "prompt": "deep luxury dark gradient, sophisticated premium retail backdrop",
-        "bg_top":    ( 45,  45,  65),   # dark charcoal / midnight
-        "bg_bottom": ( 15,  15,  25),   # near-black
+        "bg_top": (45, 45, 65),  # dark charcoal / midnight
+        "bg_bottom": (15, 15, 25),  # near-black
         "text_hint": "light",
     },
     "natural": {
         "prompt": "earthy organic neutral gradient, wholesome artisan retail backdrop",
-        "bg_top":    (235, 220, 200),   # warm cream / linen
-        "bg_bottom": (180, 150, 110),   # mid-brown / terracotta
+        "bg_top": (235, 220, 200),  # warm cream / linen
+        "bg_bottom": (180, 150, 110),  # mid-brown / terracotta
         "text_hint": "dark",
     },
     "bold": {
         "prompt": "vibrant bold energetic gradient, dynamic retail advertisement backdrop",
-        "bg_top":    (255, 220,  60),   # vivid yellow
-        "bg_bottom": (220,  50,  40),   # vivid red
+        "bg_top": (255, 220, 60),  # vivid yellow
+        "bg_bottom": (220, 50, 40),  # vivid red
         "text_hint": "light",
     },
     "minimal": {
         "prompt": "clean minimal soft white gradient, modern minimal retail backdrop",
-        "bg_top":    (252, 252, 255),   # near white with cool cast
-        "bg_bottom": (225, 225, 235),   # very light cool grey
+        "bg_top": (252, 252, 255),  # near white with cool cast
+        "bg_bottom": (225, 225, 235),  # very light cool grey
         "text_hint": "dark",
     },
 }
@@ -106,6 +110,7 @@ MOOD_STYLES: dict = {
 # ---------------------------------------------------------------------------
 # STEP 1 — EXTRACT DOMINANT COLOURS FROM A PRODUCT IMAGE
 # ---------------------------------------------------------------------------
+
 
 def extract_colour_palette(
     image,
@@ -157,7 +162,7 @@ def extract_colour_palette(
         else:
             return FALLBACK
 
-        img_np = np.array(image)          # shape: (H, W, 4)
+        img_np = np.array(image)  # shape: (H, W, 4)
         r, g, b, a = img_np[:, :, 0], img_np[:, :, 1], img_np[:, :, 2], img_np[:, :, 3]
 
         # ── 2. Build a mask that removes background pixels ────────────────────
@@ -166,8 +171,8 @@ def extract_colour_palette(
         #   (b) it is very light / white  (all RGB channels > 230)
         #       — covers white-background product shots that weren't pre-removed
         transparent_mask = a < 30
-        white_mask       = (r > 230) & (g > 230) & (b > 230)
-        background_mask  = transparent_mask | white_mask
+        white_mask = (r > 230) & (g > 230) & (b > 230)
+        background_mask = transparent_mask | white_mask
 
         # Keep only foreground pixels
         fg_r = r[~background_mask]
@@ -189,32 +194,30 @@ def extract_colour_palette(
             pixels = pixels[idx]
 
         # ── 5. KMeans clustering to find dominant colour centres ──────────────
-        actual_k = min(n_colours, len(pixels))   # can't have more clusters than points
+        actual_k = min(n_colours, len(pixels))  # can't have more clusters than points
         kmeans = KMeans(n_clusters=actual_k, random_state=42, n_init="auto")
         kmeans.fit(pixels)
 
-        centres   = kmeans.cluster_centers_              # shape: (k, 3)
-        labels    = kmeans.labels_                        # shape: (N,)
+        centres = kmeans.cluster_centers_  # shape: (k, 3)
+        labels = kmeans.labels_  # shape: (N,)
 
         # ── 6. Sort clusters by population (most pixels first) ────────────────
         counts = np.bincount(labels)
-        order  = np.argsort(counts)[::-1]                # descending
+        order = np.argsort(counts)[::-1]  # descending
 
-        palette = [
-            tuple(int(c) for c in centres[i])
-            for i in order
-        ]
+        palette = [tuple(int(c) for c in centres[i]) for i in order]
 
         return palette  # list of (R, G, B) tuples, most dominant first
 
     except Exception as exc:
-        print(f"[MoodEngine] extract_colour_palette error: {exc}")
+        logger.warning("extract_colour_palette error: %s", exc)
         return FALLBACK
 
 
 # ---------------------------------------------------------------------------
 # STEP 2 — MAP A DOMINANT COLOUR TO ONE OF SEVEN MOODS
 # ---------------------------------------------------------------------------
+
 
 def map_colour_to_mood(colour: tuple[int, int, int]) -> str:
     """
@@ -239,9 +242,9 @@ def map_colour_to_mood(colour: tuple[int, int, int]) -> str:
     pixel_bgr = np.array([[[b, g, r]]], dtype=np.uint8)
     pixel_hsv = cv2.cvtColor(pixel_bgr, cv2.COLOR_BGR2HSV)[0, 0]
 
-    h = int(pixel_hsv[0])    # Hue          0-179  (OpenCV range)
-    s = int(pixel_hsv[1])    # Saturation   0-255
-    v = int(pixel_hsv[2])    # Value        0-255
+    h = int(pixel_hsv[0])  # Hue          0-179  (OpenCV range)
+    s = int(pixel_hsv[1])  # Saturation   0-255
+    v = int(pixel_hsv[2])  # Value        0-255
 
     # ── RULE 1: Minimal — very light, very low saturation ─────────────────────
     # Near-white and pale-grey dominant colours.
@@ -301,6 +304,7 @@ def map_colour_to_mood(colour: tuple[int, int, int]) -> str:
 # CONVENIENCE WRAPPER — analyse a product in one call
 # ---------------------------------------------------------------------------
 
+
 def analyse_product_mood(
     image,
     n_colours: int = 5,
@@ -346,30 +350,26 @@ def analyse_product_mood(
     try:
         palette = extract_colour_palette(image, n_colours=n_colours)
     except Exception as exc:
-        print(f"[MoodEngine] analyse_product_mood — palette extraction failed: {exc}")
+        logger.warning("palette extraction failed: %s", exc)
         palette = [(168, 218, 239)]
-        error   = str(exc)
+        error = str(exc)
 
     dominant_colour = palette[0]
 
     try:
         mood = map_colour_to_mood(dominant_colour)
     except Exception as exc:
-        print(f"[MoodEngine] analyse_product_mood — mood mapping failed: {exc}")
-        mood  = "cool"
+        logger.warning("mood mapping failed: %s", exc)
+        mood = "cool"
         error = str(exc)
 
     style = MOOD_STYLES.get(mood, MOOD_STYLES["cool"])
 
-    print(
-        f"[MoodEngine] Palette: {palette[:3]} | "
-        f"Dominant: {dominant_colour} | "
-        f"Mood: {mood}"
-    )
+    logger.info("Palette %s | dominant %s | mood %s", palette[:3], dominant_colour, mood)
 
     return {
-        "palette":  palette,
-        "mood":     mood,
-        "style":    style,
-        "error":    error,
+        "palette": palette,
+        "mood": mood,
+        "style": style,
+        "error": error,
     }

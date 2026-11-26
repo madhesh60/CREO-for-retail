@@ -1,44 +1,72 @@
 """
-copy_engine.py — Compliant copy suggestion + live compliance scoring
-====================================================================
+copy_engine.py - Compliant copy suggestions, auto-fix and live scoring.
 
-Two small, dependency-free helpers used by the new API endpoints:
+  suggest_headlines(category, mood) -> headline/subhead pairs that pass validation
+  suggest_fixes(text)               -> nearest compliant rewrite for banned terms
+  compliance_score(spec)            -> live 0-100 score with structured issues
 
-  * suggest_headlines(category, mood)  -> compliant headline/subhead ideas
-  * compliance_score(spec)             -> live 0-100 score + per-field issues
-
-Both are guaranteed safe: every generated headline is passed back through the
-real `validate_text_content` validator, so nothing that violates a Tesco copy
-rule is ever suggested.
+Every suggestion is passed back through the real validator before it is
+returned, so nothing the engine proposes can violate a Tesco copy rule.
 """
 
-from validator import validate_text_content, validate_spec
+from __future__ import annotations
 
+import re
 
-# Curated, compliance-safe copy pools. Deliberately avoid every banned term
-# (no prices, no "win/eco/charity/best/save", no asterisks). Each is still
-# validated before being returned, so the pool can be edited freely.
+from compliance_rules import FORBIDDEN_TERM_SUGGESTIONS, find_forbidden_terms, find_price_callouts
+from validator import validate_spec, validate_text_content
+
+# Curated, compliance-safe copy pools grouped by colour mood.
 _HEADLINES = {
-    "warm":    ["Made For Cosy Moments", "Bring The Warmth Home", "Comfort In Every Bite", "Rich, Warm & Inviting"],
-    "fresh":   ["Freshness You Can Taste", "Naturally Good", "Crisp & Full Of Life", "Fresh Picks For You"],
-    "cool":    ["Cool, Calm & Refreshing", "Chill Out With Us", "Refresh Your Day", "Smooth & Refreshing"],
-    "premium": ["Crafted With Care", "The Finer Choice", "Elevate Every Moment", "Quality You Can Feel"],
-    "natural": ["Simply Wholesome", "Rooted In Goodness", "Honest & Natural", "Real Ingredients, Real Taste"],
-    "bold":    ["Taste The Bold", "Make It Count", "Big On Flavour", "Bring The Energy"],
-    "minimal": ["Beautifully Simple", "Less, But Better", "Pure & Uncomplicated", "The Essentials, Done Right"],
+    "warm": [
+        "Made For Cosy Moments",
+        "Bring The Warmth Home",
+        "Comfort In Every Bite",
+        "Rich, Warm & Inviting",
+    ],
+    "fresh": [
+        "Freshness You Can Taste",
+        "Naturally Good",
+        "Crisp & Full Of Life",
+        "Fresh Picks For You",
+    ],
+    "cool": [
+        "Cool, Calm & Refreshing",
+        "Chill Out With Us",
+        "Refresh Your Day",
+        "Smooth & Refreshing",
+    ],
+    "premium": [
+        "Crafted With Care",
+        "The Finer Choice",
+        "Elevate Every Moment",
+        "Quality You Can Feel",
+    ],
+    "natural": [
+        "Simply Wholesome",
+        "Rooted In Goodness",
+        "Honest & Natural",
+        "Real Ingredients, Real Taste",
+    ],
+    "bold": ["Taste The Bold", "Make It Count", "Big On Flavour", "Bring The Energy"],
+    "minimal": [
+        "Beautifully Simple",
+        "Less, But Better",
+        "Pure & Uncomplicated",
+        "The Essentials, Done Right",
+    ],
 }
 
 _SUBHEADS = {
-    "warm":    ["Perfect for sharing", "A little comfort every day", "Warmth in every moment"],
-    "fresh":   ["Picked at its best", "Goodness in every serving", "Freshly made for you"],
-    "cool":    ["Keep it cool and easy", "Your everyday refresh", "Light and revitalising"],
+    "warm": ["Perfect for sharing", "A little comfort every day", "Warmth in every moment"],
+    "fresh": ["Picked at its peak", "Goodness in every serving", "Freshly made for you"],
+    "cool": ["Keep it cool and easy", "Your everyday refresh", "Light and revitalising"],
     "premium": ["Thoughtfully made", "For the moments that matter", "Attention in every detail"],
     "natural": ["Nothing you can't pronounce", "Made the honest way", "Grown with care"],
-    "bold":    ["Flavour that shows up", "Turn it up a notch", "For the bold at heart"],
+    "bold": ["Flavour that shows up", "Turn it up a notch", "For the bold at heart"],
     "minimal": ["Everything you need", "Clean and considered", "Quietly excellent"],
 }
 
-# Category flavour appended for a bit of relevance without risking a banned term.
 _CATEGORY_HINT = {
     "alcohol": "premium",
     "beverage": "cool",
@@ -47,11 +75,8 @@ _CATEGORY_HINT = {
 }
 
 
-def suggest_headlines(category="food", mood=None, n=4):
-    """
-    Return up to `n` compliance-verified headline+subhead pairs for the given
-    product category / colour mood. Every pair passes `validate_text_content`.
-    """
+def suggest_headlines(category: str = "food", mood: str | None = None, n: int = 4) -> dict:
+    """Up to `n` compliance-verified headline + subhead pairs for a category / mood."""
     mood = (mood or _CATEGORY_HINT.get(category, "warm")).lower()
     heads = _HEADLINES.get(mood, _HEADLINES["warm"])
     subs = _SUBHEADS.get(mood, _SUBHEADS["warm"])
@@ -59,19 +84,54 @@ def suggest_headlines(category="food", mood=None, n=4):
     suggestions = []
     for i, head in enumerate(heads):
         sub = subs[i % len(subs)]
-        result = validate_text_content(head, sub, "")
-        if result["valid"]:                       # only surface fully-compliant copy
+        if validate_text_content(head, sub, "")["valid"]:
             suggestions.append({"headline": head, "subhead": sub})
         if len(suggestions) >= n:
             break
     return {"mood": mood, "category": category, "suggestions": suggestions}
 
 
-def compliance_score(spec):
+def suggest_fixes(text: str) -> dict:
     """
-    Compute a live 0-100 compliance score for a spec-in-progress, without doing
-    any image work. Combines structural checks (`validate_spec`) and copy checks
-    (`validate_text_content`). Returns score, status colour, and the issue list.
+    Propose the nearest compliant rewrite for a piece of copy. Banned terms with a
+    known alternative are swapped; price call-outs and unknown terms are removed.
+    """
+    original = text or ""
+    rewritten = original
+    changes = []
+
+    for hit in find_forbidden_terms(original):
+        replacement = hit.get("suggestion") or FORBIDDEN_TERM_SUGGESTIONS.get(hit["term"]) or ""
+        pattern = re.compile(
+            r"(?<![\w&])" + re.escape(hit["term"]).replace(r"\ ", r"\s+") + r"(?![\w&])", re.I
+        )
+        new_text = pattern.sub(replacement, rewritten)
+        if new_text != rewritten:
+            changes.append(
+                {"term": hit["term"], "replacement": replacement or None, "reason": hit["label"]}
+            )
+            rewritten = new_text
+
+    for fragment in find_price_callouts(rewritten):
+        new_text = re.sub(re.escape(fragment), "", rewritten, flags=re.I)
+        if new_text != rewritten:
+            changes.append({"term": fragment, "replacement": None, "reason": "price call-out"})
+            rewritten = new_text
+
+    rewritten = re.sub(r"\s{2,}", " ", rewritten).strip(" ,.-")
+    still_valid = validate_text_content(rewritten or "placeholder", "placeholder", "")["valid"]
+    return {
+        "original": original,
+        "rewritten": rewritten,
+        "changes": changes,
+        "compliant": still_valid,
+    }
+
+
+def compliance_score(spec: dict) -> dict:
+    """
+    Live 0-100 compliance score for a spec-in-progress (no image work).
+    Combines structural checks and per-field copy checks, de-duplicated.
     """
     struct_errors = validate_spec(spec) or []
     text_res = validate_text_content(
@@ -79,22 +139,28 @@ def compliance_score(spec):
         spec.get("sub_message") or "",
         spec.get("cta_text") or "",
     )
-    all_errors = list(struct_errors) + list(text_res.get("errors", []))
+
+    all_errors: list[str] = []
+    for err in list(struct_errors) + list(text_res.get("errors", [])):
+        if err not in all_errors:
+            all_errors.append(err)
     warnings = list(text_res.get("warnings", []))
 
-    # Each hard error costs 20 points, each warning 5, floored at 0.
     score = max(0, 100 - 20 * len(all_errors) - 5 * len(warnings))
-    if all_errors:
-        status = "blocked"      # red — cannot export
-    elif warnings:
-        status = "warning"      # amber — needs confirmation
-    else:
-        status = "safe"         # green — good to go
+    status = "blocked" if all_errors else ("warning" if warnings else "safe")
+
+    fixes = {}
+    for field, key in (("headline", "main_message"), ("subhead", "sub_message")):
+        value = spec.get(key) or ""
+        if value and any(issue["field"] == field for issue in text_res.get("issues", [])):
+            fixes[field] = suggest_fixes(value)
 
     return {
         "score": score,
         "status": status,
         "errors": all_errors,
         "warnings": warnings,
+        "issues": text_res.get("issues", []),
+        "fixes": fixes,
         "blocking": len(all_errors),
     }

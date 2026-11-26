@@ -29,14 +29,16 @@ import numpy as np
 
 try:
     import cv2
+
     _HAS_CV2 = True
-except Exception:                                    # pragma: no cover
+except Exception:  # pragma: no cover
     _HAS_CV2 = False
 
 try:
     from PIL import Image
+
     _HAS_PIL = True
-except Exception:                                    # pragma: no cover
+except Exception:  # pragma: no cover
     _HAS_PIL = False
 
 
@@ -50,12 +52,16 @@ def _to_bgr(img):
     """
     try:
         if _HAS_PIL and isinstance(img, Image.Image):
-            arr = np.array(img.convert("RGB"))          # RGB
+            arr = np.array(img.convert("RGB"))  # RGB
             return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR) if _HAS_CV2 else arr[:, :, ::-1].copy()
         arr = np.asarray(img)
-        if arr.ndim == 2:                               # grayscale
-            return cv2.cvtColor(arr.astype(np.uint8), cv2.COLOR_GRAY2BGR) if _HAS_CV2 else np.stack([arr] * 3, -1)
-        if arr.shape[2] == 4:                           # assume RGBA -> composite on white
+        if arr.ndim == 2:  # grayscale
+            return (
+                cv2.cvtColor(arr.astype(np.uint8), cv2.COLOR_GRAY2BGR)
+                if _HAS_CV2
+                else np.stack([arr] * 3, -1)
+            )
+        if arr.shape[2] == 4:  # assume RGBA -> composite on white
             rgb = arr[:, :, :3].astype(np.float32)
             a = arr[:, :, 3:4].astype(np.float32) / 255.0
             rgb = (rgb * a + 255.0 * (1 - a)).astype(np.uint8)
@@ -93,12 +99,18 @@ def image_quality_metrics(img):
     """
     gray = _to_gray(img)
     if gray is None:
-        return {"focus": 0.0, "brightness": 0.0, "contrast": 0.0,
-                "exposure": "unknown", "sharp": False, "score": 0}
+        return {
+            "focus": 0.0,
+            "brightness": 0.0,
+            "contrast": 0.0,
+            "exposure": "unknown",
+            "sharp": False,
+            "score": 0,
+        }
 
     if _HAS_CV2:
         focus = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-    else:                                               # simple gradient energy fallback
+    else:  # simple gradient energy fallback
         gx = np.diff(gray.astype(np.float64), axis=1)
         gy = np.diff(gray.astype(np.float64), axis=0)
         focus = float(gx.var() + gy.var())
@@ -121,9 +133,14 @@ def image_quality_metrics(img):
     exposure_score = 1.0 if exposure == "ok" else 0.5
     score = int(round(100 * (0.5 * focus_score + 0.3 * contrast_score + 0.2 * exposure_score)))
 
-    return {"focus": round(focus, 1), "brightness": round(brightness, 1),
-            "contrast": round(contrast, 1), "exposure": exposure,
-            "sharp": bool(sharp), "score": score}
+    return {
+        "focus": round(focus, 1),
+        "brightness": round(brightness, 1),
+        "contrast": round(contrast, 1),
+        "exposure": exposure,
+        "sharp": bool(sharp),
+        "score": score,
+    }
 
 
 def is_blurry(img, threshold=100.0):
@@ -136,50 +153,84 @@ def is_blurry(img, threshold=100.0):
 # ---------------------------------------------------------------------------
 def detect_text_regions(img, min_area=40, max_area_ratio=0.05):
     """
-    Detect text-like regions using MSER (Maximally Stable Extremal Regions),
-    the classical text-detection primitive. Character strokes form stable
-    connected regions; we count compact, letter-sized blobs.
+    Detect text-like regions. Primary detector is MSER (Maximally Stable Extremal
+    Regions); when MSER yields nothing (some OpenCV builds return no regions) we
+    fall back to connected components on an adaptive-threshold binarisation and
+    keep compact, letter-sized blobs.
 
     Returns dict:
         boxes        : list of (x, y, w, h)
         count        : number of text-like regions
         text_ratio   : fraction of image area covered by them
-        has_text     : bool (heuristic — several letter-sized blobs present)
+        has_text     : bool (heuristic - several letter-sized blobs present)
+        method       : 'mser' | 'components' | 'none'
     """
+    empty = {"boxes": [], "count": 0, "text_ratio": 0.0, "has_text": False, "method": "none"}
     gray = _to_gray(img)
     if gray is None or not _HAS_CV2:
-        return {"boxes": [], "count": 0, "text_ratio": 0.0, "has_text": False}
+        return empty
 
-    try:
-        h, w = gray.shape
-        area = h * w
-        mser = cv2.MSER_create()
-        try:
-            mser.setMinArea(int(min_area))
-            mser.setMaxArea(int(area * max_area_ratio))
-        except Exception:
-            pass
-        regions, _ = mser.detectRegions(gray)
+    h, w = gray.shape
+    area = float(h * w)
+    max_area = area * max_area_ratio
 
-        boxes = []
-        covered = 0
-        for pts in regions:
-            x, y, bw, bh = cv2.boundingRect(pts.reshape(-1, 1, 2))
+    def _filter(raw_boxes):
+        boxes, covered = [], 0
+        for x, y, bw, bh in raw_boxes:
             if bh == 0:
                 continue
             aspect = bw / float(bh)
-            # Letters/words: not razor-thin, not huge blobs.
-            if 0.1 < aspect < 10 and min_area <= bw * bh <= area * max_area_ratio:
+            if 0.1 < aspect < 10 and min_area <= bw * bh <= max_area:
                 boxes.append((int(x), int(y), int(bw), int(bh)))
                 covered += bw * bh
+        ratio = covered / area if area else 0.0
+        return boxes, ratio
 
-        text_ratio = covered / float(area) if area else 0.0
-        # "has_text" when many letter-like regions cluster together.
-        has_text = len(boxes) >= 8 and text_ratio > 0.004
-        return {"boxes": boxes, "count": len(boxes),
-                "text_ratio": round(text_ratio, 4), "has_text": bool(has_text)}
+    boxes, text_ratio, method = [], 0.0, "none"
+    try:
+        mser = cv2.MSER_create()
+        try:
+            mser.setMinArea(int(min_area))
+            mser.setMaxArea(int(max_area))
+        except Exception:
+            pass
+        regions, _ = mser.detectRegions(gray)
+        boxes, text_ratio = _filter(cv2.boundingRect(pts.reshape(-1, 1, 2)) for pts in regions)
+        if boxes:
+            method = "mser"
     except Exception:
-        return {"boxes": [], "count": 0, "text_ratio": 0.0, "has_text": False}
+        boxes = []
+
+    if not boxes:
+        try:
+            # Dark-on-light and light-on-dark glyphs: binarise both polarities.
+            blur = cv2.GaussianBlur(gray, (3, 3), 0)
+            raw = []
+            for invert in (False, True):
+                thresh_type = cv2.THRESH_BINARY_INV if not invert else cv2.THRESH_BINARY
+                binary = cv2.adaptiveThreshold(
+                    blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, thresh_type, 15, 8
+                )
+                n, _labels, stats, _cent = cv2.connectedComponentsWithStats(binary, connectivity=8)
+                for i in range(1, n):
+                    x, y, bw, bh, a = stats[i]
+                    # Require the component to actually fill a letter-like share of its box.
+                    if a >= 0.15 * bw * bh:
+                        raw.append((x, y, bw, bh))
+            boxes, text_ratio = _filter(raw)
+            if boxes:
+                method = "components"
+        except Exception:
+            boxes, text_ratio = [], 0.0
+
+    has_text = len(boxes) >= 8 and text_ratio > 0.004
+    return {
+        "boxes": boxes,
+        "count": len(boxes),
+        "text_ratio": round(text_ratio, 4),
+        "has_text": bool(has_text),
+        "method": method,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +267,9 @@ def saliency_map(img, resize=64):
             sal = cv2.GaussianBlur(sal, (0, 0), sigmaX=2.5)
             sal = cv2.resize(sal, (w0, h0), interpolation=cv2.INTER_LINEAR)
         else:
-            sal = np.array(Image.fromarray((sal / (sal.max() + 1e-8) * 255).astype(np.uint8)).resize((w0, h0))).astype(np.float32)
+            sal = np.array(
+                Image.fromarray((sal / (sal.max() + 1e-8) * 255).astype(np.uint8)).resize((w0, h0))
+            ).astype(np.float32)
         sal = sal - sal.min()
         sal = sal / (sal.max() + 1e-8)
         return sal.astype(np.float32)
@@ -231,7 +284,7 @@ def _box_blur(a, k):
     out = np.zeros_like(a, dtype=np.float64)
     for i in range(k):
         for j in range(k):
-            out += ap[i:i + a.shape[0], j:j + a.shape[1]]
+            out += ap[i : i + a.shape[0], j : j + a.shape[1]]
     return out / (k * k)
 
 
@@ -279,15 +332,17 @@ def busyness_score(img):
             hist = cv2.calcHist([hsv], [0], None, [32], [0, 180]).flatten()
             p = hist / (hist.sum() + 1e-8)
             p = p[p > 0]
-            entropy = float(-(p * np.log2(p)).sum()) / 5.0   # /log2(32)=5 → 0..1
+            entropy = float(-(p * np.log2(p)).sum()) / 5.0  # /log2(32)=5 → 0..1
         else:
             entropy = 0.5
 
         busyness = float(np.clip(0.6 * min(1.0, edge_density / 0.08) + 0.4 * entropy, 0, 1))
-        return {"busyness": round(busyness, 3),
-                "edge_density": round(edge_density, 4),
-                "color_entropy": round(entropy, 3),
-                "flat_enough": busyness < 0.45}
+        return {
+            "busyness": round(busyness, 3),
+            "edge_density": round(edge_density, 4),
+            "color_entropy": round(entropy, 3),
+            "flat_enough": busyness < 0.45,
+        }
     except Exception:
         return {"busyness": 1.0, "edge_density": 1.0, "color_entropy": 1.0, "flat_enough": False}
 
@@ -351,9 +406,9 @@ def auto_trim(img, bg_tol=12, pad=4):
         arr = np.array(rgba)
         alpha = arr[:, :, 3]
 
-        if alpha.min() < 250:                            # real transparency present
+        if alpha.min() < 250:  # real transparency present
             mask = alpha > 10
-        else:                                            # opaque — detect near-bg-colour border
+        else:  # opaque — detect near-bg-colour border
             rgb = arr[:, :, :3].astype(np.int32)
             corners = np.concatenate([rgb[0, :2].reshape(-1, 3), rgb[-1, -2:].reshape(-1, 3)])
             bg = np.median(corners, axis=0)
@@ -439,7 +494,7 @@ def palette_harmony(colors):
             return {"scheme": "monochromatic", "score": 70, "hue_delta": 0.0}
         hues = [_rgb_to_hue(c) for c in rgbs]
         delta = abs(hues[0] - hues[1])
-        delta = min(delta, 360 - delta)                  # circular distance
+        delta = min(delta, 360 - delta)  # circular distance
 
         if delta <= 15:
             scheme, score = "monochromatic", 78
@@ -465,6 +520,7 @@ def _srgb_lum(rgb):
     def lin(c):
         c = c / 255.0
         return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
     r, g, b = rgb[:3]
     return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 
@@ -493,15 +549,27 @@ def nearest_compliant_text_color(bg_rgb, candidates=None, target=4.5):
 # ---------------------------------------------------------------------------
 # Machado et al. (2009) severity-1.0 sRGB simulation matrices.
 _CB_MATRICES = {
-    "protanopia":   np.array([[0.152286, 1.052583, -0.204868],
-                              [0.114503, 0.786281,  0.099216],
-                              [-0.003882, -0.048116, 1.051998]]),
-    "deuteranopia": np.array([[0.367322, 0.860646, -0.227968],
-                              [0.280085, 0.672501,  0.047413],
-                              [-0.011820, 0.042940,  0.968881]]),
-    "tritanopia":   np.array([[1.255528, -0.076749, -0.178779],
-                              [-0.078411, 0.930809,  0.147602],
-                              [0.004733,  0.691367,  0.303900]]),
+    "protanopia": np.array(
+        [
+            [0.152286, 1.052583, -0.204868],
+            [0.114503, 0.786281, 0.099216],
+            [-0.003882, -0.048116, 1.051998],
+        ]
+    ),
+    "deuteranopia": np.array(
+        [
+            [0.367322, 0.860646, -0.227968],
+            [0.280085, 0.672501, 0.047413],
+            [-0.011820, 0.042940, 0.968881],
+        ]
+    ),
+    "tritanopia": np.array(
+        [
+            [1.255528, -0.076749, -0.178779],
+            [-0.078411, 0.930809, 0.147602],
+            [0.004733, 0.691367, 0.303900],
+        ]
+    ),
 }
 
 
@@ -537,6 +605,7 @@ def detect_faces(img, scale_factor=1.2, min_neighbors=6, min_size=40):
         return {"count": 0, "boxes": []}
     try:
         import cv2.data
+
         boxes = []
         for name in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
             path = cv2.data.haarcascades + name
@@ -544,9 +613,12 @@ def detect_faces(img, scale_factor=1.2, min_neighbors=6, min_size=40):
             if cascade.empty():
                 continue
             found = cascade.detectMultiScale(
-                gray, scaleFactor=scale_factor, minNeighbors=min_neighbors,
-                minSize=(int(min_size), int(min_size)))
-            for (x, y, w, h) in found:
+                gray,
+                scaleFactor=scale_factor,
+                minNeighbors=min_neighbors,
+                minSize=(int(min_size), int(min_size)),
+            )
+            for x, y, w, h in found:
                 boxes.append((int(x), int(y), int(w), int(h)))
         # Simple de-dup of overlapping detections between cascades.
         deduped = []

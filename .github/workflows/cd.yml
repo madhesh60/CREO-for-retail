@@ -1,0 +1,66 @@
+name: CD · Kubernetes
+
+# Deploys are explicit: a version tag promotes to production, or run the workflow
+# manually for staging. Requires base64-encoded kubeconfigs in repository secrets
+# KUBE_CONFIG_STAGING / KUBE_CONFIG_PRODUCTION.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+
+jobs:
+  deploy:
+    name: Deploy to ${{ github.event.inputs.environment || 'production' }}
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'production' }}
+    concurrency:
+      group: deploy-${{ github.event.inputs.environment || 'production' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-kubectl@v4
+
+      - name: Configure kubectl
+        env:
+          KUBE_CONFIG: ${{ (github.event.inputs.environment || 'production') == 'production' && secrets.KUBE_CONFIG_PRODUCTION || secrets.KUBE_CONFIG_STAGING }}
+        run: |
+          if [ -z "$KUBE_CONFIG" ]; then echo "::error::kubeconfig secret is not set"; exit 1; fi
+          echo "$KUBE_CONFIG" | base64 -d > kubeconfig
+          echo "KUBECONFIG=$(pwd)/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Apply manifests
+        run: |
+          kubectl apply -f k8s/mongo.yaml
+          kubectl apply -f k8s/backend.yaml
+          kubectl apply -f k8s/frontend.yaml
+
+      - name: Pin image tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG=${GITHUB_REF#refs/tags/v}
+          kubectl set image deployment/creo-backend backend=ghcr.io/${{ github.repository_owner }}/creo-backend:$TAG
+          kubectl set image deployment/creo-frontend frontend=ghcr.io/${{ github.repository_owner }}/creo-frontend:$TAG
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/creo-backend --timeout=600s
+          kubectl rollout status deployment/creo-frontend --timeout=300s
+
+      - name: Smoke test
+        run: |
+          kubectl run creo-smoke --rm -i --restart=Never --image=curlimages/curl:8.8.0 -- \
+            -fsS http://creo-backend:8000/health
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## Pods"; kubectl get pods -o wide; echo; echo "## Services"; kubectl get svc; } >> "$GITHUB_STEP_SUMMARY"

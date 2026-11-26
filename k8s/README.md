@@ -1,46 +1,55 @@
-# Deploying Retail Creative Studio on Kubernetes
+# Deploying CREO on Kubernetes
+
+Manifests for a small production footprint: one backend pod (CPU), two nginx
+frontend pods, and a single-replica MongoDB StatefulSet with persistent storage.
 
 ## Prerequisites
-- **Kubernetes Cluster** (Minikube, Docker Desktop, or Cloud Provider).
-- **kubectl** CLI installed.
-- **Docker** installed (to build images).
 
-## 1. Build Docker Images
-First, build the images securely in your local environment so Kubernetes can find them.
+- A cluster (minikube, Docker Desktop, EKS/GKE/AKS) and `kubectl`
+- Images in a registry. CI publishes `ghcr.io/<owner>/creo-backend` and
+  `ghcr.io/<owner>/creo-frontend`; for local clusters build them yourself:
+
 ```bash
-docker build -t retail-backend:latest ./backend
-docker build -t retail-frontend:latest ./frontend
+docker build -t ghcr.io/madhesh60/creo-backend:latest ./backend
+docker build -t ghcr.io/madhesh60/creo-frontend:latest --build-arg VITE_API_URL=https://api.creo.example.com ./frontend
+# minikube: eval $(minikube docker-env) before building
 ```
-*Note: If using Minikube, run `eval $(minikube docker-env)` before building so Minikube sees the images.*
 
-## 2. Configure Secrets
-Copy the template and add your real credentials. **Do not commit the real file.**
-```bash
-cp k8s/secrets-template.yaml k8s/secrets.yaml
-```
-Edit `k8s/secrets.yaml`:
-- Set `mongo-url` to `mongodb://mongodb:27017` (Internal K8s DNS) or your external connection string.
-- Add your `HUGGINGFACE_API_TOKEN` if required.
+## 1. Secrets and config
 
-## 3. Deploy
-Apply all manifests:
 ```bash
+cp k8s/secrets-template.yaml k8s/secrets.yaml   # edit SECRET_KEY (git-ignored)
 kubectl apply -f k8s/secrets.yaml
+```
+
+Edit the `creo-config` ConfigMap in `backend.yaml` with your public URLs
+(`CORS_ORIGINS`, `PUBLIC_BASE_URL`).
+
+## 2. Deploy
+
+```bash
 kubectl apply -f k8s/mongo.yaml
 kubectl apply -f k8s/backend.yaml
 kubectl apply -f k8s/frontend.yaml
+kubectl rollout status deployment/creo-backend
+kubectl get svc creo-frontend        # external IP / port 80
 ```
 
-## 4. Access
-Check the status:
+## 3. Verify
+
 ```bash
-kubectl get pods
-kubectl get services
+kubectl port-forward svc/creo-backend 8000:8000
+curl -s localhost:8000/health | jq
 ```
-- **Frontend**: Access via the External IP (LoadBalancer) or `localhost` (if Docker Desktop) on port 80.
-- **Backend-to-DB**: The backend automatically finds MongoDB at `mongodb:27017`.
 
-## 5. Cleaning Up
+## GPU / Stable Diffusion
+
+Build the backend with `--build-arg INSTALL_AI=true`, schedule it on a GPU node
+pool, set `CREO_SD_MODE=auto` and raise the memory limit to >= 8Gi. Everything
+else (compliance, layout, CV verification, exports) is identical on CPU.
+
+## Clean up
+
 ```bash
 kubectl delete -f k8s/
 ```

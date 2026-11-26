@@ -1,40 +1,77 @@
-version: '3.8'
+# CREO - full stack in three containers.
+#   docker compose up --build            core engine (classical CV + gradients)
+#   INSTALL_AI=true docker compose up    adds CPU PyTorch, rembg, Stable Diffusion deps
+#
+# Environment comes from ./.env (copy .env.example). Generated gallery images are
+# kept in the `creo-generated` volume; MongoDB data in `creo-mongo`.
 
 services:
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        INSTALL_AI: ${INSTALL_AI:-false}
+    image: creo-backend:local
+    container_name: creo-backend
     ports:
       - "8000:8000"
-    volumes:
-      - ./backend:/app  # Hot reload for dev (optional, but good for "Peak" experience)
     environment:
-      - MONGODB_URL=mongodb://mongo:27017/retail_db
+      CREO_ENV: ${CREO_ENV:-development}
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-300}
+      MONGO_URL: mongodb://mongo:27017
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-creo}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      GENERATED_DIR: /data/generated
+      CREO_SD_MODE: ${CREO_SD_MODE:-auto}
+      CREO_DISABLE_REMBG: ${CREO_DISABLE_REMBG:-0}
+      HUGGINGFACE_API_TOKEN: ${HUGGINGFACE_API_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - creo-generated:/data/generated
+      - model-cache:/home/creo/.cache
+      - u2net-cache:/home/creo/.u2net
     depends_on:
-      - mongo
-    networks:
-      - retail-network
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    image: creo-frontend:local
+    container_name: creo-frontend
     ports:
       - "3000:3000"
     depends_on:
       - backend
-    networks:
-      - retail-network
+    restart: unless-stopped
 
   mongo:
-    image: mongo:latest
-    ports:
-      - "27017:27017"
+    image: mongo:7
+    container_name: creo-mongo
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME:-creo}
     volumes:
-      - mongo-data:/data/db
-    networks:
-      - retail-network
-
-networks:
-  retail-network:
-    driver: bridge
+      - creo-mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
 
 volumes:
-  mongo-data:
+  creo-generated:
+  creo-mongo:
+  model-cache:
+  u2net-cache:

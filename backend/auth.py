@@ -1,51 +1,103 @@
-from passlib.context import CryptContext
-from jose import jwt, JWTError
-from datetime import datetime, timedelta
+"""
+auth.py - Password hashing and JWT bearer authentication.
+
+`get_current_user` is the strict dependency (401 when missing/invalid);
+`get_optional_user` lets mixed endpoints such as /generate-images work for
+anonymous visitors while unlocking the cloud gallery for signed-in users.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
 from typing import Optional
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from database import db
-from models import TokenData, UserModel
+from jose import JWTError, jwt
+from passlib.context import CryptContext
 
-SECRET_KEY = "retail_app_secret_key_change_me"
+from config import settings
+from database import db
+from models import UserModel
+
+logger = logging.getLogger(__name__)
+
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 300
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login") # Endpoint is /login
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login", auto_error=False)
 
-def verify_password(plain_password, hashed_password):
-    return pwd_context.verify(plain_password, hashed_password)
+_CREDENTIALS_EXCEPTION = HTTPException(
+    status_code=status.HTTP_401_UNAUTHORIZED,
+    detail="Could not validate credentials",
+    headers={"WWW-Authenticate": "Bearer"},
+)
 
-def get_password_hash(password):
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    try:
+        return pwd_context.verify(plain_password, hashed_password)
+    except ValueError:
+        return False
+
+
+def get_password_hash(password: str) -> str:
+    # bcrypt silently ignores bytes beyond 72; reject early so users are not surprised.
+    if len(password.encode("utf-8")) > 72:
+        raise ValueError("Password must be at most 72 bytes.")
     return pwd_context.hash(password)
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
-    to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.utcnow() + expires_delta
-    else:
-        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
 
-async def get_current_user(token: str = Depends(oauth2_scheme)):
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + (
+        expires_delta or timedelta(minutes=settings.access_token_expire_minutes)
     )
+    to_encode.update({"exp": expire, "iat": datetime.now(timezone.utc)})
+    return jwt.encode(to_encode, settings.secret_key, algorithm=ALGORITHM)
+
+
+def decode_token(token: str) -> Optional[str]:
+    """Return the subject (email) of a valid token, or None."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        email: str = payload.get("sub")
-        if email is None:
-            raise credentials_exception
-        token_data = TokenData(email=email)
+        payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
     except JWTError:
-        raise credentials_exception
-    
-    user = await db.users.find_one({"email": token_data.email})
+        return None
+    subject = payload.get("sub")
+    return subject if isinstance(subject, str) and subject else None
+
+
+async def _load_user(email: str) -> Optional[UserModel]:
+    user = await db.users.find_one({"email": email})
+    return UserModel(**user) if user else None
+
+
+async def get_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> UserModel:
+    if not token:
+        raise _CREDENTIALS_EXCEPTION
+    email = decode_token(token)
+    if email is None:
+        raise _CREDENTIALS_EXCEPTION
+    try:
+        user = await _load_user(email)
+    except Exception as exc:  # noqa: BLE001 - database outage must not look like a bad token
+        logger.error("User lookup failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Account service temporarily unavailable.")
     if user is None:
-        raise credentials_exception
-    return UserModel(**user)
+        raise _CREDENTIALS_EXCEPTION
+    return user
+
+
+async def get_optional_user(token: Optional[str] = Depends(oauth2_scheme)) -> Optional[UserModel]:
+    """Like get_current_user but returns None instead of raising."""
+    if not token:
+        return None
+    email = decode_token(token)
+    if email is None:
+        return None
+    try:
+        return await _load_user(email)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Optional auth skipped, database unavailable: %s", exc)
+        return None

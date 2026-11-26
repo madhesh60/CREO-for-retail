@@ -1,340 +1,507 @@
-import sys
-import asyncio
+"""
+main.py - CREO FastAPI application.
 
-if sys.platform == "win32":
+Route groups
+------------
+system    /health /rules /formats /metrics
+auth      /register /login /users/me
+palette   /colors (GET/POST/DELETE) /extract-palette
+creative  /compliance-check /suggest-headlines /suggest-fix /cv-analyze
+          /colorblind-preview /remove-bg /ai-generate
+generate  /generate-images /generate-variations /autopilot /campaign-pack
+          /generate-palette-set
+gallery   /cloud-images /gallery/{batch_id} (GET/PATCH/DELETE)
+          /gallery/{batch_id}/comments  /share/{batch_id}
+
+Design notes
+------------
+* CPU-heavy work (rendering, CV, model inference) runs in the thread pool via
+  `run_in_threadpool` so the event loop stays responsive.
+* Every upload is validated (MIME, size, pixel count) before decoding.
+* Each response carries X-Request-ID and X-Response-Time-ms for tracing.
+* The database is optional: anonymous generation works without MongoDB.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import sys
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Optional
+
+if sys.platform == "win32":  # Motor + uvicorn reload on Windows need the selector loop
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-from fastapi import FastAPI, UploadFile, Form, Depends, HTTPException, status, Header
+from fastapi import (
+    Body,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.security import OAuth2PasswordBearer
-from PIL import Image
-import io, json, os, uuid
-import base64
-from typing import Optional, List
+from PIL import Image, UnidentifiedImageError
 
-from generate_creatives import generate_all
-from database import db
-from models import UserCreate, UserLogin, UserModel, Token
-from auth import verify_password, get_password_hash, create_access_token, get_current_user
-from fastapi import Response
-
-app = FastAPI()
-
-# ---------------- CORS ----------------
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+import gallery
+import metrics
+from auth import (
+    create_access_token,
+    get_current_user,
+    get_optional_user,
+    get_password_hash,
+    verify_password,
+)
+from autopilot import build_autopilot_spec
+from campaign_pack import build_campaign_pack, build_compliance_report
+from compliance_rules import public_rules
+from config import configure_logging, settings
+from database import db, ensure_indexes, ping_database
+from formats import FORMATS, describe_formats, resolve_formats
+from generate_creatives import generate_all, generate_variations
+from models import (
+    ColourPayload,
+    ColoursResponse,
+    Token,
+    UserCreate,
+    UserLogin,
+    UserModel,
+    UserPublic,
 )
 
-# ---------------- STATIC FILES ----------------
-os.makedirs("assets/generated", exist_ok=True)
-app.mount("/static", StaticFiles(directory="assets/generated"), name="static")
+configure_logging()
+logger = logging.getLogger("creo.api")
 
-# ---------------- AUTH ROUTES ----------------
-@app.post("/register")
+MAX_PIXELS = 40_000_000  # ~6300 x 6300; guards against decompression bombs
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+
+
+# ---------------------------------------------------------------------------
+# Lifespan
+# ---------------------------------------------------------------------------
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.validate_for_runtime()
+    for warning in settings.runtime_warnings():
+        logger.warning(warning)
+    settings.generated_dir.mkdir(parents=True, exist_ok=True)
+    db_ok = await ensure_indexes()
+    caps = capabilities()
+    if settings.warmup:
+        asyncio.get_running_loop().run_in_executor(None, warm_up)
+    logger.info(
+        "CREO %s | env=%s | db=%s | stable_diffusion=%s | rembg=%s | classifier=%s",
+        settings.version,
+        settings.env,
+        "ok" if db_ok else "unavailable",
+        caps["stable_diffusion"],
+        caps["neural_background_removal"],
+        caps["product_classifier"],
+    )
+    yield
+
+
+def warm_up() -> None:
+    """Load the classifier and the background-removal session off the request path."""
+    started = time.perf_counter()
+    try:
+        from PIL import Image as _Image
+
+        from background_removal import remove_bg
+        from classify_packshot import classifier_available, load_model
+
+        probe = _Image.new("RGBA", (64, 64), (255, 255, 255, 255))
+        remove_bg(probe)
+        if classifier_available():
+            load_model()
+        logger.info("Model warm-up finished in %.1fs", time.perf_counter() - started)
+    except Exception as exc:  # noqa: BLE001 - warm-up is best effort
+        logger.info("Model warm-up skipped: %s", exc)
+
+
+def capabilities() -> dict:
+    """Which optional engines are active in this process."""
+    from ai_background_generator import sd_pipeline_available
+    from background_removal import rembg_available
+    from classify_packshot import classifier_available
+
+    return {
+        "stable_diffusion": sd_pipeline_available(),
+        "neural_background_removal": rembg_available(),
+        "product_classifier": classifier_available(),
+        "sd_mode": settings.sd_mode,
+    }
+
+
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.version,
+    description=(
+        "Generative-AI retail media creative tool. Upload a packshot and a logo, "
+        "describe the campaign, and receive guideline-compliant creatives for every "
+        "Facebook and Instagram format, each verified by computer vision and exported "
+        "under 500 KB."
+    ),
+    lifespan=lifespan,
+    openapi_tags=[
+        {"name": "system", "description": "Health, rules, formats and metrics."},
+        {"name": "auth", "description": "Accounts and JWT bearer tokens."},
+        {"name": "palette", "description": "Saved brand colours and palette extraction."},
+        {"name": "creative", "description": "Copy intelligence and image tools."},
+        {"name": "generate", "description": "Creative generation pipelines."},
+        {"name": "gallery", "description": "Cloud gallery and review workflow."},
+    ],
+)
+
+app.add_middleware(GZipMiddleware, minimum_size=2048)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials="*" not in settings.cors_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-Response-Time-ms", "Content-Disposition"],
+)
+
+settings.generated_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(settings.generated_dir)), name="static")
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    request.state.request_id = request_id
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:  # noqa: BLE001
+        logger.exception(
+            "rid=%s unhandled error on %s %s", request_id, request.method, request.url.path
+        )
+        response = JSONResponse(
+            status_code=500, content={"detail": "Internal server error", "request_id": request_id}
+        )
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Response-Time-ms"] = f"{elapsed_ms:.0f}"
+    if request.url.path not in ("/health", "/metrics"):
+        logger.info(
+            "rid=%s %s %s -> %s in %.0fms",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+        )
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+def _parse_spec(raw: str) -> dict:
+    try:
+        spec = json.loads(raw) if raw else {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail=f"spec must be valid JSON: {exc.msg}")
+    if not isinstance(spec, dict):
+        raise HTTPException(status_code=422, detail="spec must be a JSON object")
+    cleaned = {}
+    for key, value in spec.items():
+        if isinstance(value, str):
+            value = value.strip()
+            if value in ("", "None"):
+                value = None
+        cleaned[str(key)] = value
+    return cleaned
+
+
+async def _read_image(
+    upload: Optional[UploadFile], field: str, required: bool = True
+) -> Optional[Image.Image]:
+    if upload is None or not upload.filename:
+        if required:
+            raise HTTPException(status_code=422, detail=f"{field} is required")
+        return None
+    data = await upload.read()
+    if len(data) > settings.max_upload_bytes:
+        raise HTTPException(status_code=413, detail=f"{field} exceeds {settings.max_upload_mb} MB")
+    if not data:
+        raise HTTPException(status_code=422, detail=f"{field} is empty")
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+        raise HTTPException(
+            status_code=415, detail=f"{field} is not a supported image (PNG, JPEG, WEBP)"
+        )
+    if img.width * img.height > MAX_PIXELS or img.width < 32 or img.height < 32:
+        raise HTTPException(
+            status_code=422, detail=f"{field} has unsupported dimensions {img.width}x{img.height}"
+        )
+    return img.convert("RGBA")
+
+
+async def _read_products(p1, p2, p3) -> list[Image.Image]:
+    products = [await _read_image(p1, "product_image")]
+    for idx, extra in ((2, p2), (3, p3)):
+        img = await _read_image(extra, f"product_image_{idx}", required=False)
+        if img is not None:
+            products.append(img)
+    return products
+
+
+def _url_builder(request: Request):
+    base = (settings.public_base_url or str(request.base_url)).rstrip("/")
+    return lambda filename: f"{base}/static/{filename}"
+
+
+async def _persist_if_signed_in(
+    request: Request, user, outputs: dict, spec: dict, source: str
+) -> Optional[str]:
+    if user is None or not outputs.get("validation", {}).get("valid"):
+        return None
+    saved = await gallery.save_batch(user, outputs, spec, _url_builder(request), source=source)
+    return saved["batch_id"] if saved else None
+
+
+# ---------------------------------------------------------------------------
+# System
+# ---------------------------------------------------------------------------
+@app.get("/health", tags=["system"])
+async def health():
+    db_status = await ping_database()
+    return {
+        "status": "ok",
+        "version": settings.version,
+        "env": settings.env,
+        "database": db_status,
+        "capabilities": capabilities(),
+        "formats": list(FORMATS.keys()),
+    }
+
+
+@app.get("/rules", tags=["system"])
+async def rules():
+    """Allow-lists and thresholds the UI must respect (single source of truth)."""
+    return public_rules()
+
+
+@app.get("/formats", tags=["system"])
+async def formats():
+    return {"formats": describe_formats()}
+
+
+@app.get("/metrics", tags=["system"])
+async def get_metrics(format: str = Query("json", pattern="^(json|prometheus)$")):  # noqa: A002
+    if format == "prometheus":
+        return PlainTextResponse(metrics.prometheus_text(), media_type="text/plain; version=0.0.4")
+    return metrics.snapshot()
+
+
+# ---------------------------------------------------------------------------
+# Auth
+# ---------------------------------------------------------------------------
+@app.post("/register", tags=["auth"], status_code=201)
 async def register(user: UserCreate):
-    existing_user = await db.users.find_one({"email": user.email})
-    if existing_user:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    
-    hashed_password = get_password_hash(user.password)
-    user_dict = user.dict()
-    user_dict["hashed_password"] = hashed_password
-    del user_dict["password"]
-    user_dict["colors"] = []
-    
-    new_user = await db.users.insert_one(user_dict)
-    return {"message": "User created successfully", "id": str(new_user.inserted_id)}
+    try:
+        if await db.users.find_one({"email": user.email}):
+            raise HTTPException(status_code=409, detail="Email already registered")
+        doc = {
+            "email": user.email,
+            "hashed_password": get_password_hash(user.password),
+            "colors": [],
+        }
+        result = await db.users.insert_one(doc)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.error("register failed: %s", exc)
+        raise HTTPException(
+            status_code=503, detail="Account service unavailable (database offline)"
+        )
+    return {"message": "Account created", "id": str(result.inserted_id)}
 
-@app.post("/login", response_model=Token)
+
+@app.post("/login", response_model=Token, tags=["auth"])
 async def login(user: UserLogin):
-    db_user = await db.users.find_one({"email": user.email})
+    try:
+        db_user = await db.users.find_one({"email": user.email})
+    except Exception as exc:  # noqa: BLE001
+        logger.error("login failed: %s", exc)
+        raise HTTPException(
+            status_code=503, detail="Account service unavailable (database offline)"
+        )
     if not db_user or not verify_password(user.password, db_user["hashed_password"]):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
-    
-    access_token = create_access_token(data={"sub": user.email})
-    return {"access_token": access_token, "token_type": "bearer"}
+    return Token(access_token=create_access_token({"sub": user.email}))
 
-@app.get("/users/me", response_model=UserModel)
+
+@app.get("/users/me", response_model=UserPublic, tags=["auth"])
 async def read_users_me(current_user: UserModel = Depends(get_current_user)):
-    return current_user
+    return UserPublic.from_user(current_user)
 
-@app.post("/colors")
-async def add_color(color: str = Form(...), current_user: UserModel = Depends(get_current_user)):
-    # Avoid duplicates
-    if color not in current_user.colors:
-        await db.users.update_one(
-            {"_id": current_user.id},
-            {"$push": {"colors": color}}
-        )
-    return {"message": "Color added", "colors": current_user.colors + [color] if color not in current_user.colors else current_user.colors}
 
-@app.get("/cloud-images")
-async def get_cloud_images(current_user: UserModel = Depends(get_current_user)):
-    # Retrieve images generated by this user
-    # We need to store them in DB first. Let's say collection 'images'
-    cursor = db.images.find({"user_id": str(current_user.id)})
-    images = await cursor.to_list(length=100)
-    # Convert ObjectId to str
-    for img in images:
-        if "_id" in img:
-            img["_id"] = str(img["_id"])
-    return images
+# ---------------------------------------------------------------------------
+# Palette
+# ---------------------------------------------------------------------------
+@app.get("/colors", response_model=ColoursResponse, tags=["palette"])
+async def list_colors(current_user: UserModel = Depends(get_current_user)):
+    return ColoursResponse(colors=current_user.colors)
 
-# ---------------- EXTRACT ----------------
-@app.post("/extract")
-async def extract(
-    main_message: Optional[str] = Form(None),
-    sub_message: Optional[str] = Form(None),
-    cta_text: Optional[str] = Form(None),
-    style: Optional[str] = Form("clean"),
-    background_color: Optional[str] = Form(None),
-    badge_color: Optional[str] = Form(None),
-    badge_shape: Optional[str] = Form(None),
-    tesco_tag: Optional[str] = Form(None),
-    value_tile_type: Optional[str] = Form(None),
-    clubcard_price: Optional[str] = Form(None),
-    regular_price: Optional[str] = Form(None),
-    clubcard_date: Optional[str] = Form(None),
-    value_tile_text: Optional[str] = Form(None),
-):
-    spec = {
-        "main_message": main_message.strip() if main_message else "",
-        "sub_message": sub_message.strip() if sub_message else "",
-        "cta_text": cta_text.strip() if cta_text else "",
-        "style": style.strip() if style else "clean",
-        "background_color": background_color.strip() if background_color else None,
-        "badge_color": badge_color.strip() if badge_color else None,
-        "badge_shape": badge_shape.strip() if badge_shape else None,
-        "tesco_tag": tesco_tag.strip() if tesco_tag else None,
-        "value_tile_type": value_tile_type.strip() if value_tile_type else None,
-        "clubcard_price": clubcard_price.strip() if clubcard_price else None,
-        "regular_price": regular_price.strip() if regular_price else None,
-        "clubcard_date": clubcard_date.strip() if clubcard_date else None,
-        "value_tile_text": value_tile_text.strip() if value_tile_text else None,
+
+@app.post("/colors", response_model=ColoursResponse, tags=["palette"])
+async def add_color(payload: ColourPayload, current_user: UserModel = Depends(get_current_user)):
+    colors = list(current_user.colors)
+    if payload.color not in colors:
+        colors.append(payload.color)
+        await db.users.update_one({"email": current_user.email}, {"$set": {"colors": colors}})
+    return ColoursResponse(colors=colors)
+
+
+@app.delete("/colors/{color}", response_model=ColoursResponse, tags=["palette"])
+async def remove_color(color: str, current_user: UserModel = Depends(get_current_user)):
+    target = color if color.startswith("#") else f"#{color}"
+    colors = [c for c in current_user.colors if c.lower() != target.lower()]
+    await db.users.update_one({"email": current_user.email}, {"$set": {"colors": colors}})
+    return ColoursResponse(colors=colors)
+
+
+@app.post("/extract-palette", tags=["palette"])
+async def extract_palette(image: UploadFile = File(...), k: int = Form(5)):
+    """Dominant colours of a logo or packshot as hex, ready to save as brand colours."""
+    from cv_core import dominant_colors, palette_harmony
+
+    pil = await _read_image(image, "image")
+    colours = await run_in_threadpool(dominant_colors, pil, max(2, min(int(k), 8)))
+    return {
+        "colors": [
+            {
+                "hex": "#{:02x}{:02x}{:02x}".format(*c["rgb"]),
+                "rgb": list(c["rgb"]),
+                "ratio": c["ratio"],
+            }
+            for c in colours
+        ],
+        "harmony": palette_harmony(colours),
     }
-    return spec
 
 
-# ---------------- GENERATE IMAGES ----------------
-@app.post("/generate-images")
-async def generate_images(
-    spec: str = Form(...),
-    product_image: UploadFile = Form(...),
-    product_image_2: Optional[UploadFile] = Form(None),
-    product_image_3: Optional[UploadFile] = Form(None),
-    logo_image: UploadFile = Form(...),
-    authorization: Optional[str] = Header(None) # Manual token extraction for mixed usage
-):
-    spec_dict = json.loads(spec)
+# ---------------------------------------------------------------------------
+# Creative intelligence
+# ---------------------------------------------------------------------------
+@app.post("/extract", tags=["creative"], deprecated=True)
+async def extract(request: Request):
+    """Legacy: normalise form fields into a spec. New clients build the spec JSON directly."""
+    form = await request.form()
+    spec = {k: (v.strip() if isinstance(v, str) else v) for k, v in form.items()}
+    return {k: (None if v in ("", "None") else v) for k, v in spec.items()}
 
-    # Read Primary Image
-    product_bytes = await product_image.read()
-    logo_bytes = await logo_image.read()
-    
-    products = []
-    
-    # 1. Primary
-    p1 = Image.open(io.BytesIO(product_bytes)).convert("RGBA")
-    products.append(p1)
-    
-    # 2. Secondary
-    if product_image_2:
-        b2 = await product_image_2.read()
-        p2 = Image.open(io.BytesIO(b2)).convert("RGBA")
-        products.append(p2)
-        
-    # 3. Tertiary
-    if product_image_3:
-        b3 = await product_image_3.read()
-        p3 = Image.open(io.BytesIO(b3)).convert("RGBA")
-        products.append(p3)
 
-    logo = Image.open(io.BytesIO(logo_bytes)).convert("RGBA")
-
-    # Generate for the REQUESTED spec (immediate return)
-    primary_outputs = generate_all(
-        spec=spec_dict,
-        products=products,
-        logo=logo,
-    )
-
-    # ---------------- DYNAMIC CLOUD GENERATION ----------------
-    # Check if user is authenticated
-    user = None
-    if authorization:
-        try:
-            scheme, param = authorization.split()
-            if scheme.lower() == 'bearer':
-                user = await get_current_user(param)
-        except Exception:
-            pass # Invalid token, ignore
-    
-    if user:
-        # User is logged in. 
-        # Requirement: "generated from all that colors stored... viewd in cloud url"
-        stored_colors = user.colors
-        
-        # Also include the current requested color if not in stored? 
-        # Requirement says "generated from all that colors stored".
-        # We'll iterate through stored colors.
-        # Combine stored colors with the current requested color to ensure cloud history is populated
-        unique_colors = set(stored_colors)
-        current_bg = spec_dict.get("background_color")
-        if current_bg:
-            unique_colors.add(current_bg)
-        
-        print(f"DEBUG: User {user.email} found. Generataing for colors: {unique_colors}")
-        
-        for color in unique_colors:
-            # Create a localized spec
-            color_spec = spec_dict.copy()
-            color_spec["background_color"] = color
-            
-            # Generate
-            color_outputs = generate_all(color_spec, products, logo)
-            
-            # Identify this batch
-            batch_id = str(uuid.uuid4())
-            
-            # Save to disk and DB
-            for fmt, file_map in color_outputs.items():
-                if fmt == "validation":
-                    continue
-                
-                # Skip formats that failed compliance (they contain 'error' keys)
-                if "error" in file_map or "png" not in file_map:
-                    continue
-
-                stored_urls = {}
-                
-                for ext, b64_data in file_map.items():
-                    img_data = base64.b64decode(b64_data)
-                    filename = f"{user.id}_{uuid.uuid4()}.{ext}"
-                    path = os.path.join("assets", "generated", filename)
-                    
-                    with open(path, "wb") as f:
-                        f.write(img_data)
-                    
-                    stored_urls[ext] = f"http://127.0.0.1:8000/static/{filename}"
-                
-                # Save metadata to DB
-                # Group: user_id + batch_id
-                await db.images.insert_one({
-                    "user_id": str(user.id),
-                    "batch_id": batch_id,
-                    "urls": stored_urls, # {png: url, jpg: url}
-                    "format": fmt,
-                    "color": color,
-                    "spec": color_spec,
-                    "created_at": str(uuid.uuid1()) # Simple timestamp proxy or use ISO
-                })
-
-    return primary_outputs
-
-# ---------------- COMPLIANCE SCORE (live, no image) ----------------
-@app.post("/compliance-check")
+@app.post("/compliance-check", tags=["creative"])
 async def compliance_check(spec: str = Form(...)):
-    """
-    Live 0-100 compliance score for a spec being filled in. Runs structural +
-    copy validation only (no image work) so it's fast enough to call on keystroke.
-    """
-    try:
-        from copy_engine import compliance_score
-        spec_dict = json.loads(spec)
-        return compliance_score(spec_dict)
-    except Exception as e:
-        return {"score": 0, "status": "error", "errors": [str(e)], "warnings": [], "blocking": 1}
+    """Live 0-100 compliance score with per-field issues and suggested fixes (no image work)."""
+    from copy_engine import compliance_score
+
+    return await run_in_threadpool(compliance_score, _parse_spec(spec))
 
 
-# ---------------- COMPLIANT COPY SUGGESTIONS ----------------
-@app.post("/suggest-headlines")
-async def suggest_headlines_endpoint(category: str = Form("food"), mood: Optional[str] = Form(None)):
-    """Return compliance-verified headline + subhead ideas for a category/mood."""
-    try:
-        from copy_engine import suggest_headlines
-        return suggest_headlines(category=category, mood=mood)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+@app.post("/suggest-headlines", tags=["creative"])
+async def suggest_headlines_endpoint(
+    category: str = Form("food"), mood: Optional[str] = Form(None)
+):
+    from copy_engine import suggest_headlines
+
+    return suggest_headlines(category=category, mood=mood)
 
 
-# ---------------- CV IMAGE ANALYSIS ----------------
-@app.post("/cv-analyze")
-async def cv_analyze(image: UploadFile = Form(...)):
-    """
-    Classical-CV analysis of an uploaded image: quality metrics, dominant colours,
-    palette harmony, saliency bounding box, text-region and face detection.
-    Pure OpenCV/NumPy — no GPU or model download required.
-    """
-    try:
-        import cv_core as cc
-        data = await image.read()
-        pil = Image.open(io.BytesIO(data)).convert("RGBA")
+@app.post("/suggest-fix", tags=["creative"])
+async def suggest_fix(text: str = Form(...)):
+    """Nearest compliant rewrite for a headline or subhead."""
+    from copy_engine import suggest_fixes
+
+    return suggest_fixes(text)
+
+
+@app.post("/cv-analyze", tags=["creative"])
+async def cv_analyze(image: UploadFile = File(...)):
+    """Classical-CV analysis: quality, dominant colours, harmony, saliency, text regions, faces."""
+    import cv_core as cc
+
+    pil = await _read_image(image, "image")
+
+    def _analyse():
         dcolors = cc.dominant_colors(pil, k=5)
         return {
             "quality": cc.image_quality_metrics(pil),
-            "dominant_colors": [c["rgb"] for c in dcolors],
+            "dominant_colors": [list(c["rgb"]) for c in dcolors],
             "palette_harmony": cc.palette_harmony(dcolors),
             "salient_bbox": cc.salient_bbox(pil),
             "busyness": cc.busyness_score(pil),
-            "text_regions": cc.detect_text_regions(pil),
+            "text_regions": {k: v for k, v in cc.detect_text_regions(pil).items() if k != "boxes"},
             "faces": cc.detect_faces(pil),
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+    return await run_in_threadpool(_analyse)
 
 
-# ---------------- COLOUR-BLINDNESS PREVIEW ----------------
-@app.post("/colorblind-preview")
-async def colorblind_preview(image: UploadFile = Form(...), mode: str = Form("deuteranopia")):
-    """Return a colour-vision-deficiency simulation of the uploaded image (PNG)."""
-    try:
-        import cv_core as cc
-        data = await image.read()
-        pil = Image.open(io.BytesIO(data)).convert("RGB")
-        sim = cc.simulate_colorblindness(pil, mode=mode)
-        buf = io.BytesIO()
-        sim.save(buf, format="PNG")
-        return Response(content=buf.getvalue(), media_type="image/png")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+@app.post("/colorblind-preview", tags=["creative"])
+async def colorblind_preview(image: UploadFile = File(...), mode: str = Form("deuteranopia")):
+    import cv_core as cc
+
+    if mode not in ("protanopia", "deuteranopia", "tritanopia"):
+        raise HTTPException(
+            status_code=422, detail="mode must be protanopia, deuteranopia or tritanopia"
+        )
+    pil = (await _read_image(image, "image")).convert("RGB")
+    sim = await run_in_threadpool(cc.simulate_colorblindness, pil, mode)
+    buf = io.BytesIO()
+    sim.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png")
 
 
-# ---------------- REMOVE BACKGROUND ----------------
-@app.post("/remove-bg")
-async def remove_background_endpoint(image: UploadFile = Form(...)):
-    """Exposes backend's remove_bg (neural or fallback) to the user."""
-    try:
-        from background_removal import remove_bg
-        data = await image.read()
-        pil = Image.open(io.BytesIO(data)).convert("RGBA")
-        result = remove_bg(pil)
-        buf = io.BytesIO()
-        result.save(buf, format="PNG")
-        return Response(content=buf.getvalue(), media_type="image/png")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+@app.post("/remove-bg", tags=["creative"])
+async def remove_background_endpoint(image: UploadFile = File(...)):
+    """Neural (U^2-Net) background removal with a colour-key fallback. Returns a PNG."""
+    from background_removal import remove_bg
+
+    pil = await _read_image(image, "image")
+    result = await run_in_threadpool(remove_bg, pil)
+    buf = io.BytesIO()
+    result.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png")
 
 
+@app.post("/ai-generate", tags=["creative"])
+async def ai_generate(prompt: str = Form(..., min_length=3, max_length=400)):
+    """Stable Diffusion concept preview (512px). 503 when the SD stack is not installed."""
+    from ai_background_generator import UNIVERSAL_NEGATIVE, load_sd_pipeline, sd_pipeline_available
 
-# ---------------- AI GEN EXTENSION ----------------
-@app.post("/ai-generate")
-async def ai_generate_proxy(prompt: str = Form(...)):
-    try:
-        from ai_background_generator import load_sd_pipeline
+    if not sd_pipeline_available():
+        raise HTTPException(
+            status_code=503,
+            detail="Stable Diffusion is not available on this server. Install requirements-ai.txt and set CREO_SD_MODE=auto.",
+        )
+
+    def _run():
         import torch
-        
-        # Load pipeline
+
         pipe = load_sd_pipeline()
-        
-        # Generate background using the custom prompt but enforcing universal compliance rules
-        from ai_background_generator import UNIVERSAL_NEGATIVE
-        
-        generator = torch.manual_seed(42) # Deterministic preview seed
-        
         image = pipe(
             prompt=prompt,
             negative_prompt=UNIVERSAL_NEGATIVE,
@@ -342,61 +509,267 @@ async def ai_generate_proxy(prompt: str = Form(...)):
             height=512,
             num_inference_steps=20,
             guidance_scale=7.5,
-            generator=generator
+            generator=torch.manual_seed(42),
         ).images[0]
-        
-        # Save to bytes
-        img_byte_arr = io.BytesIO()
-        image.save(img_byte_arr, format='PNG')
-        img_byte_arr = img_byte_arr.getvalue()
-        
-        return Response(content=img_byte_arr, media_type="image/png")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return buf.getvalue()
+
+    try:
+        data = await run_in_threadpool(_run)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("ai-generate failed")
+        raise HTTPException(status_code=500, detail=f"Generation failed: {exc}")
+    return Response(content=data, media_type="image/png")
 
 
-@app.post("/generate-variations")
+# ---------------------------------------------------------------------------
+# Generation
+# ---------------------------------------------------------------------------
+@app.post("/generate-images", tags=["generate"])
+async def generate_images(
+    request: Request,
+    spec: str = Form(...),
+    product_image: UploadFile = File(...),
+    logo_image: UploadFile = File(...),
+    product_image_2: Optional[UploadFile] = File(None),
+    product_image_3: Optional[UploadFile] = File(None),
+    formats: Optional[str] = Form(None, description="Comma-separated format keys; default all"),
+    user: Optional[UserModel] = Depends(get_optional_user),
+):
+    """Full pipeline: validate -> compose per format -> CV verify -> export PNG+JPEG (< 500 KB)."""
+    spec_dict = _parse_spec(spec)
+    products = await _read_products(product_image, product_image_2, product_image_3)
+    logo = await _read_image(logo_image, "logo_image")
+
+    outputs = await run_in_threadpool(
+        generate_all, spec_dict, products, logo, formats=resolve_formats(formats)
+    )
+    metrics.record_generation(outputs["validation"])
+    batch_id = await _persist_if_signed_in(request, user, outputs, spec_dict, source="manual")
+    if batch_id:
+        outputs["validation"]["batch_id"] = batch_id
+    outputs["validation"]["request_id"] = request.state.request_id
+    return outputs
+
+
+@app.post("/generate-variations", tags=["generate"])
 async def generate_variations_endpoint(
     spec: str = Form(...),
-    product_image: UploadFile = Form(...),
-    product_image_2: Optional[UploadFile] = Form(None),
-    product_image_3: Optional[UploadFile] = Form(None),
-    logo_image: UploadFile = Form(...)
+    product_image: UploadFile = File(...),
+    logo_image: UploadFile = File(...),
+    product_image_2: Optional[UploadFile] = File(None),
+    product_image_3: Optional[UploadFile] = File(None),
+    formats: Optional[str] = Form(None),
+    n: int = Form(3, ge=1, le=4),
 ):
-    try:
-        from generate_creatives import generate_variations
-        spec_dict = json.loads(spec)
+    """Three alternative, equally compliant creative sets from one brief."""
+    spec_dict = _parse_spec(spec)
+    products = await _read_products(product_image, product_image_2, product_image_3)
+    logo = await _read_image(logo_image, "logo_image")
+    variations = await run_in_threadpool(
+        generate_variations, spec_dict, products, logo, n, resolve_formats(formats)
+    )
+    for variation in variations:
+        metrics.record_generation(variation["creatives"].get("validation", {}))
+    return variations
 
-        product_bytes = await product_image.read()
-        logo_bytes = await logo_image.read()
-        
-        products = []
-        p1 = Image.open(io.BytesIO(product_bytes)).convert("RGBA")
-        products.append(p1)
-        
-        if product_image_2:
-            b2 = await product_image_2.read()
-            p2 = Image.open(io.BytesIO(b2)).convert("RGBA")
-            products.append(p2)
-            
-        if product_image_3:
-            b3 = await product_image_3.read()
-            p3 = Image.open(io.BytesIO(b3)).convert("RGBA")
-            products.append(p3)
 
-        logo = Image.open(io.BytesIO(logo_bytes)).convert("RGBA")
+@app.post("/autopilot", tags=["generate"])
+async def autopilot(
+    request: Request,
+    product_image: UploadFile = File(...),
+    logo_image: UploadFile = File(...),
+    product_image_2: Optional[UploadFile] = File(None),
+    product_image_3: Optional[UploadFile] = File(None),
+    overrides: Optional[str] = Form(None, description="Optional JSON of spec fields to pin"),
+    formats: Optional[str] = Form(None),
+    user: Optional[UserModel] = Depends(get_optional_user),
+):
+    """
+    Minimal-input mode: packshot + logo in, campaign-ready set out. CREO classifies
+    the product, detects its colour mood, writes compliant copy, picks a Tesco tag
+    and runs the full compliance pipeline.
+    """
+    products = await _read_products(product_image, product_image_2, product_image_3)
+    logo = await _read_image(logo_image, "logo_image")
+    override_dict = _parse_spec(overrides) if overrides else {}
 
-        # Clean logo background once before layout composition
-        if logo:
-            from background_removal import remove_bg
-            logo = remove_bg(logo)
+    def _run():
+        spec_dict, meta = build_autopilot_spec(products, override_dict)
+        outputs = generate_all(spec_dict, products, logo, formats=resolve_formats(formats))
+        return spec_dict, meta, outputs
 
-        variations = generate_variations(
-            spec=spec_dict,
-            products=products,
-            logo=logo,
-            n=3
+    spec_dict, meta, outputs = await run_in_threadpool(_run)
+    metrics.record_generation(outputs["validation"])
+    metrics.increment("autopilot_runs")
+    batch_id = await _persist_if_signed_in(request, user, outputs, spec_dict, source="autopilot")
+    if batch_id:
+        outputs["validation"]["batch_id"] = batch_id
+    outputs["autopilot"] = meta
+    outputs["spec"] = spec_dict
+    return outputs
+
+
+@app.post("/campaign-pack", tags=["generate"])
+async def campaign_pack(
+    spec: str = Form(...),
+    product_image: UploadFile = File(...),
+    logo_image: UploadFile = File(...),
+    product_image_2: Optional[UploadFile] = File(None),
+    product_image_3: Optional[UploadFile] = File(None),
+    formats: Optional[str] = Form(None),
+):
+    """Generate and download a ZIP with every format (PNG+JPEG), a manifest and the compliance report."""
+    spec_dict = _parse_spec(spec)
+    products = await _read_products(product_image, product_image_2, product_image_3)
+    logo = await _read_image(logo_image, "logo_image")
+
+    outputs = await run_in_threadpool(
+        generate_all, spec_dict, products, logo, formats=resolve_formats(formats)
+    )
+    metrics.record_generation(outputs["validation"])
+    if not outputs["validation"].get("valid"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Creative is not compliant", "validation": outputs["validation"]},
         )
-        return variations
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+    data, filename = await run_in_threadpool(build_campaign_pack, outputs, spec_dict)
+    metrics.increment("campaign_packs")
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/generate-palette-set", tags=["generate"])
+async def generate_palette_set(
+    request: Request,
+    spec: str = Form(...),
+    product_image: UploadFile = File(...),
+    logo_image: UploadFile = File(...),
+    product_image_2: Optional[UploadFile] = File(None),
+    product_image_3: Optional[UploadFile] = File(None),
+    formats: Optional[str] = Form(None),
+    current_user: UserModel = Depends(get_current_user),
+):
+    """One compliant creative set per saved brand colour, stored in the user's gallery."""
+    if not current_user.colors:
+        raise HTTPException(status_code=422, detail="Save at least one brand colour first.")
+    spec_dict = _parse_spec(spec)
+    products = await _read_products(product_image, product_image_2, product_image_3)
+    logo = await _read_image(logo_image, "logo_image")
+    chosen = resolve_formats(formats)
+
+    results = []
+    for colour in current_user.colors:
+        colour_spec = {**spec_dict, "background_color": colour}
+        outputs = await run_in_threadpool(generate_all, colour_spec, products, logo, formats=chosen)
+        metrics.record_generation(outputs["validation"])
+        batch_id = await _persist_if_signed_in(
+            request, current_user, outputs, colour_spec, source="palette_set"
+        )
+        results.append(
+            {
+                "color": colour,
+                "batch_id": batch_id,
+                "valid": outputs["validation"].get("valid"),
+                "exported_formats": outputs["validation"].get("exported_formats", []),
+                "design_score": outputs["validation"].get("design_score"),
+                "errors": outputs["validation"].get("errors", []),
+            }
+        )
+    return {"sets": results}
+
+
+# ---------------------------------------------------------------------------
+# Gallery + review workflow
+# ---------------------------------------------------------------------------
+@app.get("/cloud-images", tags=["gallery"])
+async def cloud_images(current_user: UserModel = Depends(get_current_user)):
+    try:
+        return await gallery.list_batches(current_user.id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("gallery list failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Gallery unavailable (database offline)")
+
+
+@app.get("/gallery/{batch_id}", tags=["gallery"])
+async def gallery_batch(batch_id: str, current_user: UserModel = Depends(get_current_user)):
+    doc = await gallery.get_batch(batch_id, current_user.id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return doc
+
+
+@app.patch("/gallery/{batch_id}", tags=["gallery"])
+async def gallery_set_status(
+    batch_id: str,
+    payload: dict = Body(..., example={"status": "approved", "note": "Looks great"}),
+    current_user: UserModel = Depends(get_current_user),
+):
+    status_value = str(payload.get("status", "")).lower()
+    if status_value not in gallery.REVIEW_STATUSES:
+        raise HTTPException(
+            status_code=422, detail=f"status must be one of {gallery.REVIEW_STATUSES}"
+        )
+    doc = await gallery.set_status(
+        batch_id, current_user.id, status_value, str(payload.get("note", ""))
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return doc
+
+
+@app.post("/gallery/{batch_id}/comments", tags=["gallery"])
+async def gallery_comment(
+    batch_id: str,
+    payload: dict = Body(..., example={"text": "Can we try the Clubcard tile?"}),
+    current_user: UserModel = Depends(get_current_user),
+):
+    text = str(payload.get("text", "")).strip()
+    if not text or len(text) > 1000:
+        raise HTTPException(status_code=422, detail="text must be 1-1000 characters")
+    doc = await gallery.add_comment(batch_id, current_user.email, text, current_user.id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return doc
+
+
+@app.delete("/gallery/{batch_id}", tags=["gallery"], status_code=204)
+async def gallery_delete(batch_id: str, current_user: UserModel = Depends(get_current_user)):
+    if not await gallery.delete_batch(batch_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/share/{batch_id}", tags=["gallery"])
+async def share_batch(batch_id: str):
+    """Read-only review view for stakeholders without an account."""
+    doc = await gallery.get_batch(batch_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return gallery.public_view(doc)
+
+
+@app.post("/share/{batch_id}/comments", tags=["gallery"])
+async def share_comment(
+    batch_id: str, payload: dict = Body(..., example={"author": "Brand manager", "text": "Approve"})
+):
+    """Stakeholders can leave review comments through the share link."""
+    author = str(payload.get("author", "Reviewer")).strip()[:80] or "Reviewer"
+    text = str(payload.get("text", "")).strip()
+    if not text or len(text) > 1000:
+        raise HTTPException(status_code=422, detail="text must be 1-1000 characters")
+    doc = await gallery.add_comment(batch_id, author, text)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return gallery.public_view(doc)
+
+
+@app.post("/compliance-report", tags=["generate"])
+async def compliance_report(validation: dict = Body(...)):
+    """Turn a validation payload returned by /generate-images into a standalone audit document."""
+    return build_compliance_report(validation)

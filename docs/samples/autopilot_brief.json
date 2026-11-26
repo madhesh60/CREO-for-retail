@@ -1,0 +1,54 @@
+{
+  "spec": {
+    "main_message": "Made For Cosy Moments",
+    "sub_message": "Perfect for sharing",
+    "template": "Standard",
+    "tesco_tag": "Available at Tesco",
+    "value_tile_type": "New",
+    "confirm_drinkaware": true,
+    "confirm_people": false,
+    "autopilot": true,
+    "is_alcohol": true,
+    "detected_mood": "warm"
+  },
+  "autopilot": {
+    "category": "alcohol",
+    "confidence": 68.0,
+    "mood": "warm",
+    "palette": [
+      [
+        167,
+        162,
+        48
+      ],
+      [
+        216,
+        212,
+        212
+      ],
+      [
+        107,
+        92,
+        34
+      ]
+    ],
+    "headline": "Made For Cosy Moments",
+    "subhead": "Perfect for sharing",
+    "tesco_tag": "Available at Tesco",
+    "alternatives": [
+      {
+        "headline": "Bring The Warmth Home",
+        "subhead": "A little comfort every day"
+      },
+      {
+        "headline": "Comfort In Every Bite",
+        "subhead": "Warmth in every moment"
+      },
+      {
+        "headline": "Rich, Warm & Inviting",
+        "subhead": "Perfect for sharing"
+      }
+    ],
+    "drinkaware_applied": true
+  }
+}

@@ -1,54 +1,109 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: backend
+  name: creo-backend
+  labels:
+    app.kubernetes.io/name: creo-backend
 spec:
   selector:
-    app: backend
+    app.kubernetes.io/name: creo-backend
   ports:
-    - protocol: TCP
+    - name: http
+      protocol: TCP
       port: 8000
       targetPort: 8000
   type: ClusterIP
-
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: backend
+  name: creo-backend
+  labels:
+    app.kubernetes.io/name: creo-backend
 spec:
   replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
-      app: backend
+      app.kubernetes.io/name: creo-backend
   template:
     metadata:
       labels:
-        app: backend
+        app.kubernetes.io/name: creo-backend
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
       containers:
         - name: backend
-          image: retail-backend:latest
-          imagePullPolicy: IfNotPresent # Use local image if available
-          resources:
-            requests:
-              memory: "512Mi"
-              cpu: "500m"
-            limits:
-              memory: "1Gi"
-              cpu: "1000m"
+          image: ghcr.io/madhesh60/creo-backend:latest
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
+              name: http
           env:
+            - name: CREO_ENV
+              value: production
             - name: MONGO_URL
-              valueFrom:
-                secretKeyRef:
-                  name: retail-secrets
-                  key: mongo-url
-            # Add other env vars if needed (e.g. OPENAI_API_KEY)
-            - name: HUGGINGFACE_API_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: retail-secrets
-                  key: HUGGINGFACE_API_TOKEN
-                  optional: true
+              value: mongodb://creo-mongo:27017
+            - name: GENERATED_DIR
+              value: /data/generated
+            - name: CREO_SD_MODE
+              value: "off" # switch to auto on GPU nodes with the AI image
+          envFrom:
+            - configMapRef:
+                name: creo-config
+            - secretRef:
+                name: creo-secrets
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "3Gi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 40
+            periodSeconds: 30
+          volumeMounts:
+            - name: generated
+              mountPath: /data/generated
+      volumes:
+        - name: generated
+          persistentVolumeClaim:
+            claimName: creo-generated-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: creo-generated-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: creo-config
+data:
+  CORS_ORIGINS: "https://creo.example.com"
+  PUBLIC_BASE_URL: "https://api.creo.example.com"
+  MONGO_DB_NAME: "creo"
+  LOG_LEVEL: "INFO"
